@@ -1,4 +1,4 @@
-# mlstacks — Experiment Tree Workflow
+# mlstack — Experiment Tree Workflow
 
 Personal ML research workflow: an agent explores an experiment space recorded as an experiment lineage DAG (the Experiment Tree); the human steers direction at Branch Decision Points.
 
