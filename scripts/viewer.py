@@ -6,7 +6,10 @@ renders derived views. It never writes to the store, never refuses to render
 (even with blocking Findings), and keeps no persistent index.
 
 Run from repo root:
-    python scripts/viewer.py [--root PATH]      # --root defaults to cwd
+    python scripts/viewer.py [--root PATH] [--lang {en,zh}]
+    # --root defaults to cwd; --lang defaults to auto (system locale: zh if the
+    # locale is Chinese, else en). Only the UI chrome is localized — store
+    # content, validator diagnostics and machine enums always render verbatim.
 
 Bindings: p lineage focus · r refresh (re-scan, reports ms) · f fold/unfold ·
 c comparison screen · enter select · q quit.
@@ -19,6 +22,7 @@ Dependency envelope: stdlib + PyYAML + Textual.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import fnmatch
 import json
 import sys
@@ -37,6 +41,39 @@ from textual.widgets import DataTable, Footer, Header, Static, Tree
 # never shell out). Both scripts live in scripts/, so this import works when the
 # viewer is invoked as `python scripts/viewer.py` from repo root.
 from validate import scan, Finding, BLOCKING, ADVISORY
+
+# UI localization (chrome only). make_t(lang) -> t(key, **kw); resolve_lang(None)
+# auto-detects the system locale. Store content / validator diagnostics / machine
+# enums are never translated.
+from viewer_i18n import SUPPORTED, detect_lang, make_t, resolve_lang
+
+# Default English translator for helpers called without an explicit one.
+EN = make_t("en")
+
+# action -> catalog key for the app's own footer/binding descriptions.
+_APP_BINDING_KEYS = {
+    "focus_lineage": "bind.lineage",
+    "refresh": "bind.refresh",
+    "fold": "bind.fold",
+    "comparisons": "bind.comparisons",
+    "quit": "bind.quit",
+}
+
+
+def _localize_bindings(node, tr, mapping: dict[str, str]) -> None:
+    """Rewrite the instance binding descriptions in the resolved language.
+
+    Textual builds self._bindings (a BindingsMap) in DOMNode.__init__; the Footer
+    reads descriptions from it. Binding is frozen, so replace each matched entry.
+    Framework/system bindings not in mapping are left untouched.
+    """
+    for key, bindings in node._bindings.key_to_bindings.items():
+        node._bindings.key_to_bindings[key] = [
+            dataclasses.replace(b, description=tr(mapping[b.action]))
+            if b.action in mapping else b
+            for b in bindings
+        ]
+
 
 # §3/§9.8: CSafeLoader when available, falling back to SafeLoader; never the
 # full Loader. Both are safe loaders — the rule is about the injection surface.
@@ -287,9 +324,10 @@ class Store:
         return cur
 
 
-def _read_yaml(path: Path, errors: list, label: str):
+def _read_yaml(path: Path, errors: list, label: str, tr=None):
+    tr = tr or EN
     if not path.exists():
-        errors.append((label, f"missing {path.name}"))
+        errors.append((label, tr("error.missing_file", file=path.name)))
         return None
     try:
         return yaml.load(path.read_text(encoding="utf-8"), Loader=LOADER)
@@ -298,10 +336,11 @@ def _read_yaml(path: Path, errors: list, label: str):
         return None
 
 
-def scan_store(root: Path) -> Store:
+def scan_store(root: Path, tr=None) -> Store:
     """Launch scan (§9.8): experiments/*/node.yaml + config.yaml (parents and
     hypothesis live only in config), comparisons/, datasets/ registry.
     runs/ is NEVER touched here — logs/artifacts lazy-load on node detail."""
+    tr = tr or EN
     t0 = time.perf_counter()
     store = Store(root=root)
     exp = root / "experiments"
@@ -309,8 +348,8 @@ def scan_store(root: Path) -> Store:
         for d in sorted(exp.iterdir()):
             if not d.is_dir():
                 continue
-            cfg = _read_yaml(d / "config.yaml", store.errors, d.name)
-            rec = _read_yaml(d / "node.yaml", store.errors, d.name)
+            cfg = _read_yaml(d / "config.yaml", store.errors, d.name, tr)
+            rec = _read_yaml(d / "node.yaml", store.errors, d.name, tr)
             if cfg is None and rec is None:
                 continue
             cfg = cfg if isinstance(cfg, dict) else {}
@@ -323,13 +362,13 @@ def scan_store(root: Path) -> Store:
     cmp_dir = root / "comparisons"
     if cmp_dir.is_dir():
         for p in sorted(cmp_dir.glob("*.yaml")):
-            c = _read_yaml(p, store.errors, p.stem)
+            c = _read_yaml(p, store.errors, p.stem, tr)
             if isinstance(c, dict):
                 store.comparisons.append(c)
     ds_dir = root / "datasets"
     if ds_dir.is_dir():
         for p in sorted(ds_dir.glob("*.yaml")):
-            r = _read_yaml(p, store.errors, p.stem)
+            r = _read_yaml(p, store.errors, p.stem, tr)
             if isinstance(r, dict):
                 name, ver = r.get("name"), r.get("version")
                 rid = f"{name}-v{ver}" if name and ver is not None else p.stem
@@ -383,9 +422,10 @@ def scan_store(root: Path) -> Store:
     return store
 
 
-def folded_view(store: Store, fold: bool):
+def folded_view(store: Store, fold: bool, tr=None):
     """Topology rows (§9.5): abandoned + replication chains (incl. seed families)
     fold by default; multi-parent nodes are NEVER folded away."""
+    tr = tr or EN
     rows = []
     skipped: set[str] = set()
     if fold:
@@ -408,11 +448,13 @@ def folded_view(store: Store, fold: bool):
                 init = store.independent_replicates(reps)
                 agg = store.aggregates([n.id] + reps)
                 axes = {store.nodes[m].seed_semantics for m in reps}
-                warn = "" if axes == {"init"} else f" ⚠axis={','.join(sorted(axes - {'init'}))}"
-                extra = (f" +{len(reps)} rep [{agg['lo']:.4f}–{agg['hi']:.4f}]{warn}"
-                         if agg else f" +{len(reps)} rep")
+                warn = "" if axes == {"init"} else tr(
+                    "fold.axis_warn", axes=",".join(sorted(axes - {"init"})))
+                extra = (tr("fold.rep_summary", n=len(reps),
+                            lo=f"{agg['lo']:.4f}", hi=f"{agg['hi']:.4f}", warn=warn)
+                         if agg else tr("fold.rep_count", n=len(reps)))
                 if len(init) != len(reps):
-                    extra += f" ({len(init)} independent)"
+                    extra += tr("fold.independent", n=len(init))
         rows.append((n, extra))
     return rows, skipped
 
@@ -430,62 +472,65 @@ def run_validate(root: Path) -> tuple[list[Finding], str | None]:
 # --- derived renderings ---------------------------------------------------------
 
 def banner_text(store: Store, findings: list[Finding], validator_error: str | None,
-                fold: bool, refresh_ms: float | None = None) -> Text:
+                fold: bool, refresh_ms: float | None = None, tr=None) -> Text:
+    tr = tr or EN
     t = Text()
-    head = (f"refresh {refresh_ms:.0f} ms" if refresh_ms is not None
-            else f"launch scan {store.scan_ms:.0f} ms")
-    t.append(f"{head} · {len(store.nodes)} nodes · {len(store.comparisons)} comparisons"
-             f" · fold {'ON' if fold else 'OFF'} · read-only lens\n", style="bold")
+    head = (tr("banner.refresh", ms=f"{refresh_ms:.0f}") if refresh_ms is not None
+            else tr("banner.launch", ms=f"{store.scan_ms:.0f}"))
+    t.append(tr("banner.summary", head=head, nodes=len(store.nodes),
+                comparisons=len(store.comparisons),
+                fold=tr("fold_on") if fold else tr("fold_off")), style="bold")
     if validator_error:
-        t.append(f"⚠ validator scan failed: {validator_error}\n", style="red bold")
+        t.append(tr("banner.validator_failed", error=validator_error), style="red bold")
     blocking = [f for f in findings if f.severity == BLOCKING]
     advisory = [f for f in findings if f.severity == ADVISORY]
     other = [f for f in findings if f.severity not in (BLOCKING, ADVISORY)]
+    # Finding.rule / Finding.detail / record_id / severity are agent-facing
+    # diagnostics and machine enums — rendered verbatim, never translated.
     if blocking:
-        t.append(f"⚠ BLOCKING FINDINGS ({len(blocking)}) — workflow loop halted until "
-                 "repaired; the Viewer still renders\n", style="red bold")
+        t.append(tr("banner.blocking", n=len(blocking)), style="red bold")
         for f in blocking[:6]:
             t.append(f"  {f.record_id}: {f.rule} — {f.detail}\n", style="red")
         if len(blocking) > 6:
-            t.append(f"  … +{len(blocking) - 6} more (python scripts/validate.py)\n", style="red")
+            t.append(tr("banner.more_findings", n=len(blocking) - 6), style="red")
     if advisory:
-        t.append(f"ADVISORY FINDINGS ({len(advisory)}) — surfaced at the next "
-                 "Branch Decision Point, never blocking\n", style="yellow bold")
+        t.append(tr("banner.advisory", n=len(advisory)), style="yellow bold")
         for f in advisory[:6]:
             t.append(f"  {f.record_id}: {f.rule} — {f.detail}\n", style="yellow")
         if len(advisory) > 6:
-            t.append(f"  … +{len(advisory) - 6} more (python scripts/validate.py)\n",
-                     style="yellow")
+            t.append(tr("banner.more_findings", n=len(advisory) - 6), style="yellow")
     for f in other[:4]:
         t.append(f"  {f.record_id}: {f.rule} ({f.severity}) — {f.detail}\n", style="yellow")
     if not findings and not validator_error:
-        t.append("findings: none reported by the validator\n", style="dim")
+        t.append(tr("banner.none"), style="dim")
     for label, err in store.errors[:4]:
-        t.append(f"⚠ unreadable record {label}: {err}\n", style="red bold")
+        t.append(tr("banner.unreadable", label=label, error=err), style="red bold")
     if len(store.errors) > 4:
-        t.append(f"  … +{len(store.errors) - 4} more unreadable records\n", style="red")
+        t.append(tr("banner.more_unreadable", n=len(store.errors) - 4), style="red")
     return t
 
 
-def topo_title(store: Store, fold: bool) -> Text:
-    t = Text("TOPOLOGY  ", style="bold")
+def topo_title(store: Store, fold: bool, tr=None) -> Text:
+    tr = tr or EN
+    t = Text(tr("topo.header"), style="bold")
     lp = store.longest_path()
     if lp:
-        t.append(f"longest path ({len(lp)}): "
+        t.append(tr("topo.longest", n=len(lp))
                  + " → ".join(i.split("-")[0] for i in lp), style="cyan")
     else:
-        t.append("no nodes", style="dim")
-    t.append(f"  · fold {'ON' if fold else 'OFF'}", style="dim")
+        t.append(tr("topo.no_nodes"), style="dim")
+    t.append(tr("topo.fold", fold=tr("fold_on") if fold else tr("fold_off")), style="dim")
     return t
 
 
-def breadcrumb_text(store: Store, nid: str) -> Text:
+def breadcrumb_text(store: Store, nid: str, tr=None) -> Text:
     """§9.4: every root→selected derivation path, each step's primary value;
     a merge node shows all its paths."""
-    t = Text("ANCESTRY  ", style="bold")
-    t.append(f"depth {store.depths.get(nid, 0)}  ", style="blue")
+    tr = tr or EN
+    t = Text(tr("crumb.header"), style="bold")
+    t.append(tr("crumb.depth", d=store.depths.get(nid, 0)), style="blue")
     if nid in set(store.longest_path()):
-        t.append("★ on longest path  ", style="yellow")
+        t.append(tr("crumb.on_longest"), style="yellow")
     paths = store.ancestry_paths(nid)
     for i, p in enumerate(paths):
         if i:
@@ -497,31 +542,30 @@ def breadcrumb_text(store: Store, nid: str) -> Text:
             t.append(step.split("-")[0], style=style)
             t.append(f" {fmt(store.nodes[step].primary_value)}", style="green")
     if len(paths) > 1:
-        t.append(f"\n({len(paths)} derivation paths — merge)", style="yellow")
+        t.append(tr("crumb.merge_paths", n=len(paths)), style="yellow")
     return t
 
 
-def detail_text(store: Store, n: Node) -> Text:
+def detail_text(store: Store, n: Node, tr=None) -> Text:
+    tr = tr or EN
     t = Text()
     t.append(f"{n.id}\n", style="bold cyan")
     t.append(f"{n.title}\n", style="bold")
-    t.append("status ")
+    t.append(tr("detail.status"))
     t.append(f"{n.status}", style=STATUS_COLOR.get(n.status, "white"))
-    t.append(f"   kind {store.kind.get(n.id, '?')} (derived)"
-             f"   seed {n.seed} [{n.seed_semantics}]\n")
+    t.append(tr("detail.kind_seed", kind=store.kind.get(n.id, "?"),
+                seed=n.seed, sem=n.seed_semantics))
     if n.identity is None:
-        t.append("⚠ identity undeclared — no data.dataset ref; unranked, "
-                 "outside every Comparable Set\n", style="yellow bold")
+        t.append(tr("detail.identity_undeclared"), style="yellow bold")
     else:
-        t.append(f"data identity {n.identity}\n", style="cyan")
+        t.append(tr("detail.data_identity", id=n.identity), style="cyan")
         latest = store.latest_identity(n.identity)
         if latest != n.identity:
-            t.append(f"⚠ identity superseded by {latest} (derived from registry "
-                     "supersedes) — stale, never rewritten\n", style="yellow")
+            t.append(tr("detail.superseded", latest=latest), style="yellow")
     name, direction = n.primary
-    t.append(f"primary {name} ({direction}) = ", style="bold")
+    t.append(tr("detail.primary", name=name, direction=direction), style="bold")
     if n.primary_value is None and n.status == "done":
-        t.append("— (missing primary key: done, unranked, advisory)\n", style="yellow bold")
+        t.append(tr("detail.missing_primary"), style="yellow bold")
     else:
         t.append(f"{fmt(n.primary_value)}\n", style="green bold")
     cr = n.record.get("code_ref") or {}
@@ -529,23 +573,24 @@ def detail_text(store: Store, n: Node) -> Text:
     if n.dirty:
         patch = cr.get("patch", "patch.diff")
         present = (n.dir / patch).exists() if isinstance(patch, str) else False
-        t.append(f"  DIRTY + {patch}"
-                 + ("" if present else " (MISSING)") + "\n", style="yellow bold")
+        t.append(tr("detail.dirty", patch=patch,
+                    missing="" if present else tr("detail.patch_missing")),
+                 style="yellow bold")
     else:
-        t.append("  clean\n")
+        t.append(tr("detail.clean"))
     for fp, group in store.collisions.items():
         if n.id in group:
             others = [g for g in group if g != n.id]
-            t.append(f"⚠ fingerprint twin of {', '.join(others)} — advisory, "
-                     "surfaced not refused\n", style="yellow")
+            t.append(tr("detail.fingerprint_twin", others=", ".join(others)),
+                     style="yellow")
 
-    t.append("\nHYPOTHESIS\n", style="bold underline")
+    t.append(tr("detail.hypothesis_header"), style="bold underline")
     t.append(n.hypothesis.strip() + "\n")
     if n.derivation:
-        t.append("\nDERIVATION\n", style="bold underline")
+        t.append(tr("detail.derivation_header"), style="bold underline")
         t.append(n.derivation.strip() + "\n")
 
-    t.append("\nFROZEN CONFIG (as authored)\n", style="bold underline")
+    t.append(tr("detail.frozen_config_header"), style="bold underline")
     try:
         t.append(n.dir.joinpath("config.yaml").read_text(encoding="utf-8"), style="dim")
     except Exception:
@@ -556,22 +601,22 @@ def detail_text(store: Store, n: Node) -> Text:
         for p in n.parents:
             if p not in store.nodes:
                 continue
-            t.append(f"\nCONFIG DIFF vs {p}", style="bold underline")
-            t.append("  (hypothesis/parents omitted — always differ)\n", style="dim")
+            t.append(tr("detail.config_diff_header", parent=p), style="bold underline")
+            t.append(tr("detail.diff_omitted"), style="dim")
             rows = [(k, a, b) for k, a, b in store.config_diff(n.id, p)
                     if k.split(".")[0] not in ("hypothesis", "parents")]
             if not rows:
-                t.append("  (execution-relevant config identical)\n", style="dim")
+                t.append(tr("detail.diff_identical"), style="dim")
             for k, a, b in rows:
                 t.append(f"  {k}: {a} → {b}\n")
         if len(n.parents) > 1:
-            t.append("  (multi-parent: influence, not inheritance)\n", style="dim")
+            t.append(tr("detail.multi_parent"), style="dim")
 
-    t.append("\nMETRICS\n", style="bold underline")
+    t.append(tr("detail.metrics_header"), style="bold underline")
     if not n.metrics:
-        t.append("  (none — no metrics.json was written)\n", style="dim")
+        t.append(tr("detail.no_metrics"), style="dim")
     for k, v in n.metrics.items():
-        mark = " ◀ primary" if k == name else ""
+        mark = tr("detail.primary_mark") if k == name else ""
         style = "green bold" if k == name else ""
         if k.startswith("gate."):
             style = "green" if v else "red bold"
@@ -579,23 +624,21 @@ def detail_text(store: Store, n: Node) -> Text:
         if is_spread_key(k):
             ax = axis_for(n.config, k)
             if ax:
-                t.append(f"      Uncertainty Axis: {ax} (declared)\n", style="cyan")
+                t.append(tr("detail.axis_declared", axis=ax), style="cyan")
             else:
-                t.append("      ⚠ axis undeclared — no matching uncertainty_axes "
-                         "entry (never suffix-guessed)\n", style="yellow bold")
+                t.append(tr("detail.axis_undeclared"), style="yellow bold")
         elif k.endswith((".n", ".groups")):
-            t.append("      (support count — explains — gaps)\n", style="dim")
+            t.append(tr("detail.support_count"), style="dim")
     if n.gate_breached:
-        t.append("  ⚠ gate breach — run is still done; threshold stays frozen\n",
-                 style="red bold")
+        t.append(tr("detail.gate_breach"), style="red bold")
 
     if n.analysis:
-        t.append("\nANALYSIS\n", style="bold underline")
+        t.append(tr("detail.analysis_header"), style="bold underline")
         t.append(n.analysis.strip() + "\n")
 
     # Lazy loading (§9.8): runs/ is read ONLY here, never in the launch scan.
     out = store.root / (n.record.get("out_dir") or f"runs/{n.id}")
-    t.append("\nRUN OUTPUT (lazy-loaded from gitignored runs/)\n", style="bold underline")
+    t.append(tr("detail.run_output_header"), style="bold underline")
     log = out / "run.log"
     if log.exists():
         try:
@@ -603,64 +646,65 @@ def detail_text(store: Store, n: Node) -> Text:
             for ln in tail:
                 t.append(f"  {ln}\n", style="dim")
         except Exception as exc:
-            t.append(f"  run.log unreadable: {exc}\n", style="red")
+            t.append(tr("detail.runlog_unreadable", error=exc), style="red")
     else:
-        t.append("  run.log: (absent)\n", style="dim")
+        t.append(tr("detail.runlog_absent"), style="dim")
     err = out / "run.err.log"
     if err.exists():
         try:
             body = err.read_text(encoding="utf-8", errors="replace").strip()
             if body:
-                t.append("  stderr: " + body[:200] + "\n", style="red")
+                t.append(tr("detail.stderr") + body[:200] + "\n", style="red")
         except Exception:
             pass
     art = out / "artifacts"
     if art.is_dir():
         names = sorted(p.name for p in art.iterdir())
-        t.append("  artifacts/: " + (", ".join(names) if names else "(empty)") + "\n")
+        t.append(tr("detail.artifacts",
+                    names=", ".join(names) if names else tr("detail.artifacts_empty")))
     else:
-        t.append("  artifacts/: (no directory)\n", style="dim")
+        t.append(tr("detail.artifacts_absent"), style="dim")
     mj = out / "metrics.json"
     if mj.exists():
         try:
             data = json.loads(mj.read_text(encoding="utf-8"))
             m = data.get("metrics", {}) if isinstance(data, dict) else {}
-            t.append(f"  metrics.json (authority): {len(m)} keys\n", style="dim")
+            t.append(tr("detail.metrics_json", n=len(m)), style="dim")
             drift = [k for k in set(m) | set(n.metrics) if m.get(k) != n.metrics.get(k)]
             if drift:
-                t.append(f"  ⚠ differs from node record copy: {', '.join(sorted(drift))}\n",
+                t.append(tr("detail.metrics_drift", keys=", ".join(sorted(drift))),
                          style="yellow")
         except Exception as exc:
-            t.append(f"  ⚠ metrics.json unreadable: {exc}\n", style="yellow bold")
+            t.append(tr("detail.metrics_unreadable", error=exc), style="yellow bold")
     else:
-        t.append("  metrics.json: (absent)\n", style="dim")
+        t.append(tr("detail.metrics_absent"), style="dim")
     return t
 
 
-def best_lines(store: Store) -> list[Text]:
+def best_lines(store: Store, tr=None) -> list[Text]:
     """§6.8/§9.6: current best derived, shown WITH its Comparable Set definition;
     a gate-breached best carries a conspicuous derived ⚠ marker."""
+    tr = tr or EN
     out = []
     sets = store.comparable_sets()
     if not sets:
-        t = Text("current best: none — no ranked Comparable Set ", style="bold")
-        t.append("(needs data.dataset identity + recorded primary value + status done)",
-                 style="dim")
+        t = Text(tr("best.none"), style="bold")
+        t.append(tr("best.none_hint"), style="dim")
         out.append(t)
         return out
     for (name, identity), grp in sorted(sets.items()):
         best, _ = store.current_best(name, identity)
         direction = best.primary[1]
         t = Text()
-        t.append("current best ", style="bold")
+        t.append(tr("best.label"), style="bold")
         t.append(f"{best.id}", style="green bold")
-        t.append(f" {fmt(best.primary_value)} · Comparable Set = ")
+        t.append(tr("best.set", value=fmt(best.primary_value)))
         t.append(f"{name}", style="bold")
-        t.append(f" ({direction}) on ")
+        t.append(tr("best.direction", direction=direction))
         t.append(f"{identity}", style="bold")
-        t.append(f", status done, {len(grp)} nodes")
+        t.append(tr("best.status", n=len(grp)))
         if best.gate_breached:
-            t.append("  ⚠ gate breached (derived; ranking unchanged)", style="red bold")
+            t.append(tr("best.gate_breached"), style="red bold")
         out.append(t)
     return out
 
@@ -672,10 +716,12 @@ class ComparisonScreen(Screen):
 
     BINDINGS = [("escape", "app.pop_screen", "back"), ("q", "app.pop_screen", "back")]
 
-    def __init__(self, store: Store, selected: str | None = None):
+    def __init__(self, store: Store, selected: str | None = None, tr=None):
         super().__init__()
         self.store = store
         self.selected = selected
+        self.tr = tr or EN
+        _localize_bindings(self, self.tr, {"app.pop_screen": "bind.back"})
 
     def compose(self) -> ComposeResult:
         yield Header()
@@ -701,29 +747,26 @@ class ComparisonScreen(Screen):
         return [self.store.nodes[i] for i in sorted(ids)]
 
     def _render_head(self) -> None:
+        tr = self.tr
         t = Text()
-        t.append("COMPARISONS — agent-authored records; all arithmetic below is "
-                 "DERIVED from the sample's node records\n", style="bold")
-        for line in best_lines(self.store):
+        t.append(tr("cmp.header"), style="bold")
+        for line in best_lines(self.store, tr):
             t.append_text(line)
             t.append("\n")
         nodes = self._table_nodes()
         declared = {n.identity for n in nodes if n.identity is not None}
         undeclared = [n.id for n in nodes if n.identity is None]
         if len(declared) > 1:
-            t.append("⚠ DATA IDENTITY MISMATCH in table: " + " vs ".join(sorted(declared))
-                     + " — cross-identity numbers are not comparable (never refused)\n",
+            t.append(tr("cmp.head_mismatch", ids=" vs ".join(sorted(declared))),
                      style="yellow bold")
         if undeclared:
-            t.append(f"⚠ identity undeclared on {len(undeclared)} node(s): "
-                     + ", ".join(undeclared) + " — unranked\n", style="yellow bold")
+            t.append(tr("cmp.head_undeclared", n=len(undeclared), ids=", ".join(undeclared)),
+                     style="yellow bold")
         primaries = {n.primary[0] for n in nodes if n.primary[0]}
         if len(primaries) > 1:
-            t.append("⚠ DIFFERENT PRIMARY DECLARATIONS: " + " vs ".join(sorted(primaries))
-                     + " — no single-axis 'better' verdict is issued\n", style="yellow bold")
-        t.append("columns = exactly-equal metric keys only; — = key absent (see *.n / "
-                 "*.groups support counts), never substituted from another panel\n",
-                 style="dim")
+            t.append(tr("cmp.head_primaries", keys=" vs ".join(sorted(primaries))),
+                     style="yellow bold")
+        t.append(tr("cmp.columns_note"), style="dim")
         self.query_one("#cmp-head", Static).update(t)
 
     def _render_table(self) -> None:
@@ -732,17 +775,18 @@ class ComparisonScreen(Screen):
         primaries = sorted({n.primary[0] for n in nodes if n.primary[0]})
         ordered = primaries + [k for k in keys if k not in primaries]
         table = self.query_one("#cmp-table", DataTable)
-        table.add_column("node", key="node")
-        table.add_column("st", key="st")
-        table.add_column("kind", key="kind")
-        table.add_column("identity", key="identity")
-        table.add_column("parents", key="parents")
+        tr = self.tr
+        table.add_column(tr("cmp.col_node"), key="node")
+        table.add_column(tr("cmp.col_st"), key="st")
+        table.add_column(tr("cmp.col_kind"), key="kind")
+        table.add_column(tr("cmp.col_identity"), key="identity")
+        table.add_column(tr("cmp.col_parents"), key="parents")
         for k in ordered:
             table.add_column(k, key=k)
         for n in nodes:
             name, _ = n.primary
             cells = [n.id, n.status, self.store.kind.get(n.id, "?"),
-                     n.identity if n.identity is not None else "⚠ undeclared",
+                     n.identity if n.identity is not None else tr("cmp.cell_undeclared"),
                      ",".join(p.split("-")[0] for p in n.parents) or "—"]
             for k in ordered:
                 v = n.metrics.get(k)
@@ -757,37 +801,39 @@ class ComparisonScreen(Screen):
             table.add_row(*cells, key=n.id)
 
     def _render_body(self) -> None:
+        tr = self.tr
         t = Text()
         if not self.store.comparisons:
-            t.append("no comparison records under comparisons/\n", style="dim")
+            t.append(tr("cmp.empty"), style="dim")
         for c in self.store.comparisons:
             nodes = [self.store.nodes[i] for i in (c.get("nodes") or [])
                      if i in self.store.nodes]
             t.append(f"\n{c.get('id', '?')}  {c.get('title', '')}\n", style="bold cyan")
             claim = c.get("claim", "?")
-            t.append(f"claim: {claim}", style="green bold" if claim == "confirmed" else "yellow")
-            t.append("  (recorded claim — the authority)\n", style="dim")
+            t.append(tr("cmp.claim", claim=claim),
+                     style="green bold" if claim == "confirmed" else "yellow")
+            t.append(tr("cmp.claim_authority"), style="dim")
             sample = c.get("sample") or {}
-            t.append("sample sizes: "
-                     + ", ".join(f"{k.split('-')[0]}={len(v)}" for k, v in sample.items())
-                     + "\n")
+            t.append(tr("cmp.sample_sizes",
+                        sizes=", ".join(f"{k.split('-')[0]}={len(v)}"
+                                        for k, v in sample.items())))
             declared = {n.identity for n in nodes if n.identity is not None}
             undeclared = [n.id for n in nodes if n.identity is None]
             if len(declared) > 1:
-                t.append("⚠ DATA IDENTITY MISMATCH: " + " vs ".join(sorted(declared))
-                         + " — not ranked against each other\n", style="yellow bold")
+                t.append(tr("cmp.body_mismatch", ids=" vs ".join(sorted(declared))),
+                         style="yellow bold")
             if undeclared:
-                t.append("⚠ identity undeclared: " + ", ".join(undeclared)
-                         + " — comparability not established\n", style="yellow bold")
+                t.append(tr("cmp.body_undeclared", ids=", ".join(undeclared)),
+                         style="yellow bold")
             primaries = {n.primary[0] for n in nodes if n.primary[0]}
             if len(primaries) > 1:
-                t.append("⚠ DIFFERENT PRIMARY DECLARATIONS: " + " vs ".join(sorted(primaries))
-                         + " — side by side only, no single-axis verdict\n", style="yellow bold")
-            t.append("question: " + str(c.get("question", "")).strip() + "\n", style="dim")
+                t.append(tr("cmp.body_primaries", keys=" vs ".join(sorted(primaries))),
+                         style="yellow bold")
+            t.append(tr("cmp.question") + str(c.get("question", "")).strip() + "\n",
+                     style="dim")
 
             common_key = next(iter(primaries)) if len(primaries) == 1 else None
-            t.append("\n  per-sample evidence (every value + mean + range — derived)\n",
-                     style="bold")
+            t.append(tr("cmp.evidence_header"), style="bold")
             aggs = {}
             for nid, members in sample.items():
                 key = common_key or (self.store.nodes[nid].primary[0]
@@ -799,20 +845,20 @@ class ComparisonScreen(Screen):
                 aggs[nid] = agg
                 ind = self.store.independent_replicates(members)
                 vals = " ".join(fmt(v) for _, v in agg["values"])
-                t.append(f"  {nid:<24} {vals}   mean {agg['mean']:.4f}  "
-                         f"range {agg['lo']:.4f}–{agg['hi']:.4f} ({agg['range']:.4f})  "
-                         f"n={agg['n']} ({len(ind)} independent init)\n")
+                t.append(tr("cmp.agg_line", nid=nid, vals=vals,
+                            mean=f"{agg['mean']:.4f}", lo=f"{agg['lo']:.4f}",
+                            hi=f"{agg['hi']:.4f}", range=f"{agg['range']:.4f}",
+                            n=agg["n"], ind=len(ind)))
                 excluded = [s for s in members if s not in ind]
                 if excluded:
-                    t.append(f"      excluded from variance: {', '.join(excluded)} "
-                             "(seed_semantics != init)\n", style="yellow")
+                    t.append(tr("cmp.excluded", ids=", ".join(excluded)), style="yellow")
 
             # Pairwise deltas vs the first compared node, with the display
             # suppression rule (§6.4/§9.6): 'beats range' only when BOTH sides
             # have ≥2 independent replicates; range = larger of the two.
             ref = (c.get("nodes") or [None])[0]
             if common_key and len(aggs) > 1 and ref in aggs:
-                t.append(f"\n  Δ vs {ref} — forest-plot analogue, | = zero\n", style="bold")
+                t.append(tr("cmp.delta_header", ref=ref), style="bold")
                 deltas = {k: a["mean"] - aggs[ref]["mean"]
                           for k, a in aggs.items() if k != ref}
                 scale = max([abs(d) for d in deltas.values()] + [1e-6])
@@ -828,19 +874,19 @@ class ComparisonScreen(Screen):
                     n_ref = len(self.store.independent_replicates(sample.get(ref, [])))
                     n_oth = len(self.store.independent_replicates(sample.get(k, [])))
                     if n_ref < 2 or n_oth < 2:
-                        note = f"range test n/a (init n={n_ref} vs {n_oth})"
+                        note = tr("cmp.range_na", a=n_ref, b=n_oth)
                         style = "yellow"
                     else:
                         rng = max(aggs[k]["range"], aggs[ref]["range"])
-                        note = ("beats range" if abs(d) > rng else "inside range") \
-                            + f" ({rng:.4f})"
+                        note = (tr("cmp.beats_range") if abs(d) > rng
+                                else tr("cmp.inside_range")) + f" ({rng:.4f})"
                         if claim != "confirmed":
-                            note += " [derived — recorded claim stays authority]"
+                            note += tr("cmp.derived_authority")
                         style = "green" if abs(d) > rng else "yellow"
                     t.append(f"  {k:<24} {d:+.4f}  {''.join(bar)}  {note}\n", style=style)
-            t.append("\nverdict: " + str(c.get("verdict", "")).strip() + "\n")
+            t.append(tr("cmp.verdict") + str(c.get("verdict", "")).strip() + "\n")
             if c.get("decisions"):
-                t.append("decisions: " + ", ".join(c["decisions"]) + "\n", style="dim")
+                t.append(tr("cmp.decisions") + ", ".join(c["decisions"]) + "\n", style="dim")
         self.query_one("#cmp-body", Static).update(t)
 
 
@@ -873,10 +919,15 @@ class ViewerApp(App):
         ("q", "quit", "quit"),
     ]
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, lang: str | None = None):
         super().__init__()
+        # lang=None -> auto-detect; an unsupported explicit lang raises ValueError
+        # before any scanning. Only chrome is localized; the store reads identically.
+        self.lang = resolve_lang(lang)
+        self.tr = make_t(self.lang)
+        _localize_bindings(self, self.tr, _APP_BINDING_KEYS)
         self.root = root
-        self.store = scan_store(root)
+        self.store = scan_store(root, self.tr)
         self.findings, self.validator_error = run_validate(root)
         self.fold = True
         self.focus = False
@@ -891,7 +942,7 @@ class ViewerApp(App):
         with Horizontal(id="body"):
             with Vertical(id="left"):
                 yield Static(id="topo-title")
-                yield Tree("Experiment Tree", id="tree")
+                yield Tree(self.tr("app.tree_root"), id="tree")
             with Vertical(id="right"):
                 yield Static(id="breadcrumb")
                 with VerticalScroll(id="detail-scroll"):
@@ -899,15 +950,16 @@ class ViewerApp(App):
         yield Footer()
 
     def on_mount(self) -> None:
-        self.title = "Experiment Tree Viewer — read-only lens"
+        self.title = self.tr("app.title")
         self.sub_title = str(self.root)
         self._render_all()
 
     def _render_all(self, refresh_ms: float | None = None) -> None:
         self.query_one("#findings", Static).update(
             banner_text(self.store, self.findings, self.validator_error,
-                        self.fold, refresh_ms))
-        self.query_one("#topo-title", Static).update(topo_title(self.store, self.fold))
+                        self.fold, refresh_ms, self.tr))
+        self.query_one("#topo-title", Static).update(
+            topo_title(self.store, self.fold, self.tr))
         self.longest = set(self.store.longest_path())
         self._build_tree()
         if self.selected not in self.by_id:
@@ -917,14 +969,15 @@ class ViewerApp(App):
         else:
             self.query_one("#breadcrumb", Static).update(Text(""))
             self.query_one("#detail", Static).update(
-                Text(f"No experiment nodes under {self.root / 'experiments'}\n", style="dim"))
+                Text(self.tr("app.no_nodes", path=str(self.root / "experiments")),
+                     style="dim"))
 
     def _build_tree(self) -> None:
         tree = self.query_one("#tree", Tree)
         tree.clear()
         tree.show_root = False
         tree.root.expand()
-        rows, _ = folded_view(self.store, self.fold)
+        rows, _ = folded_view(self.store, self.fold, self.tr)
         self.by_id = {n.id: (n, extra) for n, extra in rows}
         keep = set(self.by_id)
         if self.focus and self.selected and self.selected in self.store.nodes:
@@ -969,11 +1022,11 @@ class ViewerApp(App):
             if extra:
                 label.append(extra, style="cyan")
             if n.identity is None:
-                label.append(" ⚠id", style="yellow bold")
+                label.append(self.tr("tree.marker_id"), style="yellow bold")
             if n.dirty:
                 label.append(" ✎", style="yellow")
             if n.gate_breached:
-                label.append(" ⚠gate", style="red bold")
+                label.append(self.tr("tree.marker_gate"), style="red bold")
             label.append(f" {n.title[:24]}")
             hyp = " ".join(n.hypothesis.split())
             if hyp:
@@ -987,8 +1040,10 @@ class ViewerApp(App):
         if nid not in self.store.nodes:
             return
         self.selected = nid
-        self.query_one("#breadcrumb", Static).update(breadcrumb_text(self.store, nid))
-        self.query_one("#detail", Static).update(detail_text(self.store, self.store.nodes[nid]))
+        self.query_one("#breadcrumb", Static).update(
+            breadcrumb_text(self.store, nid, self.tr))
+        self.query_one("#detail", Static).update(
+            detail_text(self.store, self.store.nodes[nid], self.tr))
 
     def select_node(self, nid: str) -> None:
         """Select a node by id (also moves the tree cursor when visible)."""
@@ -1015,21 +1070,24 @@ class ViewerApp(App):
 
     def action_refresh(self) -> None:
         t0 = time.perf_counter()
-        self.store = scan_store(self.root)
+        self.store = scan_store(self.root, self.tr)
         self.findings, self.validator_error = run_validate(self.root)
         ms = (time.perf_counter() - t0) * 1000
         self._render_all(refresh_ms=ms)
 
     def action_comparisons(self) -> None:
-        self.push_screen(ComparisonScreen(self.store, self.selected))
+        self.push_screen(ComparisonScreen(self.store, self.selected, self.tr))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Read-only Experiment Tree Viewer (spec §9, split inspector).")
     ap.add_argument("--root", default=".", help="store root (default: cwd)")
+    ap.add_argument("--lang", choices=SUPPORTED, default=None,
+                    help="UI chrome language (default: auto from system locale; "
+                         "zh if Chinese, else en)")
     args = ap.parse_args(argv)
-    ViewerApp(Path(args.root).resolve()).run()
+    ViewerApp(Path(args.root).resolve(), lang=args.lang).run()
     return 0
 
 

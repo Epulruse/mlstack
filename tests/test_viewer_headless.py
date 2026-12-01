@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
+import re
 import shutil
 import sys
 import tempfile
@@ -32,6 +34,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
 import viewer  # noqa: E402
+import viewer_i18n as i18n  # noqa: E402
 from validate import Finding, BLOCKING, ADVISORY  # noqa: E402
 
 from textual.widgets import Static, Tree  # noqa: E402
@@ -106,7 +109,7 @@ class FixtureViewerTests(_ViewerTestCase):
                          "Viewer must never write to the store")
 
     async def test_mounts_and_renders_topology(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             ids = tree_ids(app)
@@ -127,7 +130,7 @@ class FixtureViewerTests(_ViewerTestCase):
             self.assertIn("read-only lens", text)
 
     async def test_fold_unfold_and_fold_summaries(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             text = screen_text(app)
@@ -147,7 +150,7 @@ class FixtureViewerTests(_ViewerTestCase):
             self.assertEqual(len(tree_ids(app)), 13)
 
     async def test_breadcrumb_depth_star_for_n016(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             app.select_node("n016-dirty-blend")
@@ -171,7 +174,7 @@ class FixtureViewerTests(_ViewerTestCase):
             self.assertIn("patch.diff", detail)
 
     async def test_lineage_focus_narrows_tree(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             app.select_node("n016-dirty-blend")
@@ -187,7 +190,7 @@ class FixtureViewerTests(_ViewerTestCase):
             self.assertEqual(len(tree_ids(app)), 13)
 
     async def test_enter_selects_tree_node(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             tree = app.screen.query_one("#tree", Tree)
@@ -199,7 +202,7 @@ class FixtureViewerTests(_ViewerTestCase):
             self.assertIn("n002-encoder-b-features", static_text(app, "#detail"))
 
     async def test_markers_missing_primary_axis_identity(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             # n015: declared primary absent from metrics -> '—', done, unranked
@@ -220,7 +223,7 @@ class FixtureViewerTests(_ViewerTestCase):
             self.assertIn("identity undeclared", detail)
 
     async def test_comparison_screen(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             await pilot.press("c")
@@ -257,7 +260,7 @@ class FixtureViewerTests(_ViewerTestCase):
             self.assertNotIsInstance(app.screen, viewer.ComparisonScreen)
 
     async def test_refresh_rescans_and_reports_ms(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             await pilot.press("r")
@@ -288,7 +291,7 @@ class FixtureViewerTests(_ViewerTestCase):
                     "synthetic advisory detail"),
         ]
         with mock.patch.object(viewer, "scan", return_value=findings):
-            app = viewer.ViewerApp(self.root)
+            app = viewer.ViewerApp(self.root, lang="en")
             async with app.run_test(size=SIZE) as pilot:
                 await pilot.pause()
                 banner = static_text(app, "#findings")
@@ -304,7 +307,7 @@ class FixtureViewerTests(_ViewerTestCase):
                 self.assertIn("ANCESTRY", static_text(app, "#breadcrumb"))
 
     async def test_full_session_stays_read_only(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             app.select_node("n016-dirty-blend")
@@ -431,7 +434,7 @@ class SyntheticSpecStoreTests(_ViewerTestCase):
             "verdict: |\n  Synthetic cross-identity verdict.\n", encoding="utf-8")
 
     async def test_current_best_gate_marker_and_comparable_set(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             await pilot.press("c")
@@ -454,7 +457,7 @@ class SyntheticSpecStoreTests(_ViewerTestCase):
             self.assertIn("ds-a-v1 vs ds-a-v2", body)
 
     async def test_axis_declaration_matching_and_staleness(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             app.select_node("n001-alpha")
@@ -476,7 +479,7 @@ class SyntheticSpecStoreTests(_ViewerTestCase):
             self.assertIn("identity undeclared", static_text(app, "#detail"))
 
     async def test_synthetic_folding_and_lazy_runs(self):
-        app = viewer.ViewerApp(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             ids = tree_ids(app)
@@ -495,7 +498,7 @@ class EmptyStoreTests(_ViewerTestCase):
     async def test_empty_store_mounts_without_crash(self):
         with tempfile.TemporaryDirectory(prefix="viewer-empty-") as td:
             root = Path(td)
-            app = viewer.ViewerApp(root)
+            app = viewer.ViewerApp(root, lang="en")
             async with app.run_test(size=SIZE) as pilot:
                 await pilot.pause()
                 self.assertIn("No experiment nodes", static_text(app, "#detail"))
@@ -504,6 +507,250 @@ class EmptyStoreTests(_ViewerTestCase):
                 self.assertIn("no comparison records", static_text(app, "#cmp-body"))
                 await pilot.press("escape")
                 await pilot.pause()
+
+
+class DetectLangTests(unittest.TestCase):
+    """detect_lang() / translator unit tests (stdlib locale + env monkeypatched)."""
+
+    def test_zh_cn(self):
+        with mock.patch.object(i18n.locale, "getlocale", return_value=("zh_CN", "UTF-8")):
+            self.assertEqual(i18n.detect_lang(), "zh")
+
+    def test_zh_hans_bcp47(self):
+        with mock.patch.object(i18n.locale, "getlocale", return_value=("zh-Hans-CN", "UTF-8")):
+            self.assertEqual(i18n.detect_lang(), "zh")
+
+    def test_en_us(self):
+        with mock.patch.object(i18n.locale, "getlocale", return_value=("en_US", "UTF-8")):
+            self.assertEqual(i18n.detect_lang(), "en")
+
+    def test_windows_chinese_display_name(self):
+        # Windows locale.getlocale() yields display names, not 'zh_*'.
+        with mock.patch.object(i18n.locale, "getlocale",
+                               return_value=("Chinese (Simplified)_China", "utf8")):
+            self.assertEqual(i18n.detect_lang(), "zh")
+
+    def test_c_locale_is_en(self):
+        with mock.patch.object(i18n.locale, "getlocale", return_value=("C", "UTF-8")), \
+             mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(i18n.detect_lang(), "en")
+
+    def test_none_locale_is_en(self):
+        with mock.patch.object(i18n.locale, "getlocale", return_value=(None, None)), \
+             mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(i18n.detect_lang(), "en")
+
+    def test_env_lang_fallback_zh(self):
+        with mock.patch.object(i18n.locale, "getlocale", return_value=(None, None)), \
+             mock.patch.dict(os.environ, {"LANG": "zh_CN.UTF-8"}, clear=True):
+            self.assertEqual(i18n.detect_lang(), "zh")
+
+    def test_env_lc_all_priority_over_lang(self):
+        with mock.patch.object(i18n.locale, "getlocale", return_value=(None, None)), \
+             mock.patch.dict(os.environ,
+                             {"LC_ALL": "en_US.UTF-8", "LANG": "zh_CN.UTF-8"}, clear=True):
+            self.assertEqual(i18n.detect_lang(), "en")
+
+    def test_make_t_rejects_unsupported(self):
+        with self.assertRaises(ValueError):
+            i18n.make_t("xx")
+
+    def test_translator_falls_back_to_en_for_missing_lang(self):
+        t = i18n.make_t("zh")
+        with mock.patch.dict(i18n.CATALOG, {"tmp.key": {"en": "hello {name}"}}):
+            self.assertEqual(t("tmp.key", name="x"), "hello x")
+
+    def test_catalog_every_entry_has_both_languages(self):
+        for key, entry in i18n.CATALOG.items():
+            self.assertTrue(entry.get("en"), f"{key} missing en")
+            self.assertTrue(entry.get("zh"), f"{key} missing zh")
+
+    def test_every_key_used_by_viewer_exists_in_catalog(self):
+        src = (REPO / "scripts" / "viewer.py").read_text(encoding="utf-8")
+        keys = set(re.findall(r'\btr\(\s*"([^"]+)"', src))
+        keys |= set(re.findall(r'"(bind\.[a-z_]+)"', src))
+        self.assertTrue(keys)
+        for key in sorted(keys):
+            self.assertIn(key, i18n.CATALOG, f"viewer uses unknown catalog key {key!r}")
+
+
+class LangResolutionTests(_ViewerTestCase):
+    """ViewerApp lang parameter: explicit unsupported raises, None auto-detects."""
+
+    async def test_unsupported_lang_raises_value_error(self):
+        with tempfile.TemporaryDirectory(prefix="viewer-lang-") as td:
+            with self.assertRaises(ValueError):
+                viewer.ViewerApp(Path(td), lang="xx")
+
+    async def test_auto_default_resolves_via_detect_lang(self):
+        with tempfile.TemporaryDirectory(prefix="viewer-lang-") as td:
+            with mock.patch.object(viewer, "detect_lang", return_value="zh"):
+                app = viewer.ViewerApp(Path(td))  # lang=None -> auto
+            self.assertEqual(app.lang, "zh")
+            async with app.run_test(size=SIZE) as pilot:
+                await pilot.pause()
+                self.assertIn("拓扑", static_text(app, "#topo-title"))
+
+    async def test_explicit_en_overrides_chinese_locale(self):
+        with tempfile.TemporaryDirectory(prefix="viewer-lang-") as td:
+            with mock.patch.object(viewer, "detect_lang", return_value="zh"):
+                app = viewer.ViewerApp(Path(td), lang="en")
+            self.assertEqual(app.lang, "en")
+            async with app.run_test(size=SIZE) as pilot:
+                await pilot.pause()
+                self.assertIn("TOPOLOGY", static_text(app, "#topo-title"))
+
+    def test_cli_rejects_unsupported_lang(self):
+        with self.assertRaises(SystemExit) as cm:
+            viewer.main(["--root", ".", "--lang", "xx"])
+        self.assertEqual(cm.exception.code, 2)  # argparse choices rejection
+
+
+class ZhFixtureViewerTests(_ViewerTestCase):
+    """Chinese chrome on the 18-node prototype fixture (copied read-only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="viewer-zh-fixture-")
+        cls.root = Path(cls._tmp.name) / "store"
+        shutil.copytree(FIXTURE, cls.root)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self._snap = snapshot(self.root)
+
+    def tearDown(self):
+        self.assertEqual(snapshot(self.root), self._snap,
+                         "Viewer must never write to the store")
+
+    async def test_zh_topology_ancestry_and_detail_markers(self):
+        app = viewer.ViewerApp(self.root, lang="zh")
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            self.assertIn("拓扑", static_text(app, "#topo-title"))
+            self.assertIn("最长路径（6）", static_text(app, "#topo-title"))
+            self.assertIn("只读视图", screen_text(app))
+            app.select_node("n016-dirty-blend")
+            await pilot.pause()
+            crumb = static_text(app, "#breadcrumb")
+            self.assertIn("祖先路径", crumb)
+            self.assertIn("深度 5", crumb)
+            self.assertIn("2 条派生路径", crumb)
+            detail = static_text(app, "#detail")
+            self.assertIn("身份未声明（identity undeclared）", detail)
+            self.assertIn("脏工作区（DIRTY）", detail)
+            self.assertIn("状态 ", detail)
+
+    async def test_zh_comparison_screen(self):
+        app = viewer.ViewerApp(self.root, lang="zh")
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await pilot.press("c")
+            await pilot.pause()
+            self.assertIsInstance(app.screen, viewer.ComparisonScreen)
+            self.assertIn("比较", screen_text(app))
+            head = static_text(app, "#cmp-head")
+            body = static_text(app, "#cmp-body")
+            self.assertIn("当前最佳（current best）：无", head)
+            self.assertIn("身份未声明（identity undeclared）", head)
+            self.assertIn("主指标（Primary Metric）声明不同", head)
+            # display suppression note localized; machine counts stay verbatim
+            self.assertIn("极差检验不适用（init n=0 vs 2）", body)
+            self.assertIn("均值", body)
+            self.assertIn("极差", body)
+            self.assertIn("声明（claim）：confirmed", body)
+            self.assertIn("问题：", body)
+            self.assertIn("判定（verdict）：", body)
+            self.assertIn("身份未声明（identity undeclared）", body)
+            await pilot.press("escape")
+            await pilot.pause()
+            self.assertNotIsInstance(app.screen, viewer.ComparisonScreen)
+
+    async def test_zh_findings_grade_labels(self):
+        findings = [
+            Finding("n001-baseline-ridge", "fake-blocking-rule", BLOCKING,
+                    "synthetic blocking detail"),
+            Finding("c001-encoder-b-vs-baseline", "fake-advisory-rule", ADVISORY,
+                    "synthetic advisory detail"),
+        ]
+        with mock.patch.object(viewer, "scan", return_value=findings):
+            app = viewer.ViewerApp(self.root, lang="zh")
+            async with app.run_test(size=SIZE) as pilot:
+                await pilot.pause()
+                banner = static_text(app, "#findings")
+                self.assertIn("阻断（blocking）发现", banner)
+                self.assertIn("建议（advisory）发现", banner)
+                # Finding.rule / detail remain English (agent-facing diagnostics)
+                self.assertIn("fake-blocking-rule", banner)
+                self.assertIn("synthetic blocking detail", banner)
+                self.assertIn("fake-advisory-rule", banner)
+
+    async def test_zh_footer_binding_descriptions(self):
+        app = viewer.ViewerApp(self.root, lang="zh")
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            text = screen_text(app)
+            self.assertIn("谱系聚焦", text)
+            self.assertIn("退出", text)
+
+
+class ZhSyntheticViewerTests(_ViewerTestCase):
+    """Chinese chrome on the spec-final synthetic store (ranked Comparable Set,
+    gate marker, qualified 'beats range', identity mismatch, axis declarations)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._tmp = tempfile.TemporaryDirectory(prefix="viewer-zh-synthetic-")
+        cls.root = Path(cls._tmp.name) / "store"
+        SyntheticSpecStoreTests._build(cls.root)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self._snap = snapshot(self.root)
+
+    def tearDown(self):
+        self.assertEqual(snapshot(self.root), self._snap,
+                         "Viewer must never write to the store")
+
+    async def test_zh_current_best_gate_and_beats_range(self):
+        app = viewer.ViewerApp(self.root, lang="zh")
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            await pilot.press("c")
+            await pilot.pause()
+            head = static_text(app, "#cmp-head")
+            body = static_text(app, "#cmp-body")
+            self.assertIn("当前最佳（current best）", head)
+            self.assertIn("n002-beta", head)
+            self.assertIn("可比集（Comparable Set）", head)
+            self.assertIn("ds-a-v1", head)
+            self.assertIn("门槛（Gate）失守", head)
+            self.assertIn("超出范围（beats range）", body)
+            self.assertIn("已记录的声明仍为权威", body)
+            self.assertIn("声明（claim）：unconfirmed", body)
+            self.assertIn("数据身份（Data Identity）不一致", body)
+            self.assertIn("ds-a-v1 vs ds-a-v2", body)
+
+    async def test_zh_axis_and_staleness_markers(self):
+        app = viewer.ViewerApp(self.root, lang="zh")
+        async with app.run_test(size=SIZE) as pilot:
+            await pilot.pause()
+            app.select_node("n001-alpha")
+            await pilot.pause()
+            detail = static_text(app, "#detail")
+            self.assertIn("不确定性轴（Uncertainty Axis）：fold", detail)
+            self.assertIn("轴未声明（axis undeclared）", detail)
+            self.assertIn("身份已被 ds-a-v2 取代", detail)
+            app.select_node("n006-noid")
+            await pilot.pause()
+            self.assertIn("身份未声明（identity undeclared）",
+                          static_text(app, "#detail"))
 
 
 if __name__ == "__main__":

@@ -33,6 +33,25 @@ Fidelity reference, not production code: the throwaway prototype at `.scratch/ex
 - Python-first helper under `scripts/`, harness-neutral, no sh-specific syntax (`packaging.md`).
 - The refresh key **re-scans the file store and reports elapsed ms**.
 
+### Language / 语言
+
+- **Launch accepts optional flags** (repo environment per `packaging.md`):
+
+  ```
+  python scripts/viewer.py [--root PATH] [--lang {en,zh}]
+  ```
+
+  Windows repo-venv form: `.venv\Scripts\python.exe scripts\viewer.py --lang zh`.
+
+- **Default language is auto:** the system locale starts with `zh` → Chinese, else English. An explicit `--lang` overrides the locale. Only `en` / `zh` are supported currently; the string catalog (`scripts/viewer_i18n.py`) is the extension point for future languages.
+- **Localized — all Viewer chrome:** panel headers, conspicuous markers (§9), the current-best line and gate marker (§8), range-test notes (§8), fold summaries (§6), binding help (§4), empty states, and the Findings banner header + grade labels (§3).
+- **Not localized:**
+  - **Store content** — hypothesis, analysis, verdict, and title render **verbatim** in whatever language the agent wrote them; Chinese content is fully supported (store files read as UTF-8).
+  - **Finding `rule` / `detail` diagnostics** stay English — agent-facing (§3).
+  - **Machine enums** — status, derived kind, metric keys, ids — stay as-is.
+- **zh convention:** GLOSSARY domain terms keep the English term in parentheses — 当前最佳（current best）, 可比集（Comparable Set）, 阻断（blocking）.
+- **Display-only, never stored.** Language changes no behavior: the read-only lens (§1) and every rendering / display-suppression rule in this doc apply identically in both languages. The language choice is never written to the store — no UI preferences in experiment records.
+
 ## 3. Launch scan
 
 - Scan the authority: `experiments/*/node.yaml` plus each `config.yaml` (`parents` / `hypothesis` live only in the **Frozen Config**), and `comparisons/*.yaml` for the Comparison records. Build the graph **in memory**. **No persistent index.**
@@ -189,7 +208,7 @@ Both follow the philosophy *conspicuous, not forbidden*; the Viewer never refuse
 
 - **Textual read-only app.** Verified: **textual 8.2.8** supports **Python 3.14 + Windows** (rich 15.0.0 likewise). **Dependency surface: stdlib + PyYAML + Textual** — nothing else.
 - **Avoid translucent modals** — open Python 3.14 memory-growth bug under incremental GC (textual#6738, reported on 8.2.8).
-- **Windows Terminal + a Cascadia font** — legacy Consolas lacks box glyphs (textual#3110).
+- **Windows Terminal + a Cascadia font** — legacy Consolas lacks box glyphs (textual#3110). Cascadia lacks CJK glyphs too: Windows Terminal's font fallback displays Chinese, but alignment may vary; **Sarasa Gothic / Sarasa Term SC** is recommended for aligned CJK + box glyphs. Terminal environment, not code.
 - **Topology via the built-in Tree widget + cross-reference labels** (§6); no arbitrary-DAG widget exists, no third-party graph dependency.
 - **DataTable** (fixed rows/columns, cursors) fits the comparison table; detail pane via Static / RichLog / Markdown; split panels via horizontal/vertical/grid layouts (`fr` units, dock). **No built-in resizable splitter.**
 - The Viewer **imports the validator module** (§3) — the validator itself stays stdlib + PyYAML (`store.md`).
