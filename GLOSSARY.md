@@ -105,5 +105,5 @@ The harness-neutral foundation of plain protocol documents and file conventions 
 _Avoid_: framework, runtime, SDK
 
 **Packaging**:
-Optional discoverability wrappers — skill copies and instruction bridges — that make the **Protocol Substrate** easier to invoke in a particular **Harness**, never required to drive the workflow.
-_Avoid_: distribution, installer, plugin
+Optional discoverability and distribution wrappers — skill bundles, plugin manifests, marketplaces, and instruction bridges — that make the **Protocol Substrate** easier to install and invoke in a particular **Harness**, never required to drive the workflow.
+_Avoid_: substrate, required dependency

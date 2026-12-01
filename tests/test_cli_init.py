@@ -1,0 +1,248 @@
+"""Tests for mlstack init (scaffold + CLI dispatch).
+
+Run from repo root (after `uv pip install --python .venv\\Scripts\\python.exe -e .`):
+    .venv\\Scripts\\python.exe -m unittest discover -s tests -p test_cli_init.py -v
+
+Hermetic by design: env provisioning is exercised via --no-venv and a
+mocked-missing uv; the real uv path is covered by manual smoke runs.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from mlstack import cli, scaffold
+
+PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md",
+                 "packaging.md")
+SCRIPT_FILES = ("validate.py", "viewer.py", "viewer_i18n.py")
+SEED_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
+
+
+def snapshot(root: Path) -> dict[str, bytes]:
+    """relpath -> bytes for every file under root (idempotency oracle)."""
+    return {p.relative_to(root).as_posix(): p.read_bytes()
+            for p in sorted(root.rglob("*")) if p.is_file()}
+
+
+class ScaffoldTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = Path(tmp.name)
+
+    def init(self, **kwargs) -> scaffold.InitReport:
+        kwargs.setdefault("no_venv", True)
+        return scaffold.init(self.target, **kwargs)
+
+    # -- fresh init ---------------------------------------------------------
+
+    def test_empty_dir_skeleton_templates_and_validator(self):
+        report = self.init()
+        for dirname in scaffold.SKELETON_DIRS:
+            self.assertTrue((self.target / dirname).is_dir(), dirname)
+        for dirname in scaffold.GITKEEP_DIRS:
+            self.assertTrue((self.target / dirname / ".gitkeep").is_file())
+        self.assertFalse((self.target / "runs" / ".gitkeep").exists())
+        for name in PROTOCOL_DOCS:
+            self.assertTrue((self.target / "protocols" / name).is_file())
+        for name in SCRIPT_FILES:
+            self.assertTrue((self.target / "scripts" / name).is_file())
+        for name in SEED_FILES:
+            self.assertTrue((self.target / name).is_file())
+        for harness in scaffold.SKILL_HARNESS_DIRS:
+            skill = self.target / harness / scaffold.SKILL_RELPATH
+            self.assertTrue(skill.is_file())
+            self.assertTrue(skill.read_bytes())
+        # Deployed content is byte-identical to the canonical templates.
+        tpl = scaffold.templates_root()
+        for name in PROTOCOL_DOCS:
+            self.assertEqual((self.target / "protocols" / name).read_bytes(),
+                             (tpl / "protocols" / name).read_bytes())
+        for name in SCRIPT_FILES:
+            self.assertEqual((self.target / "scripts" / name).read_bytes(),
+                             (tpl / "scripts" / name).read_bytes())
+        # Fresh AGENTS.md carries the seed inside the markers, exactly once.
+        agents = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertEqual(agents.count(scaffold.BEGIN_MARKER), 1)
+        self.assertEqual(agents.count(scaffold.END_MARKER), 1)
+        self.assertIn("protocols/workflow.md", agents)
+        # Empty store validates clean.
+        self.assertEqual(report.validator_code, 0, report.validator_output)
+        self.assertEqual(report.preserved, [])
+        self.assertEqual(report.overwritten, [])
+
+    def test_second_run_zero_changes(self):
+        self.init()
+        before = snapshot(self.target)
+        report = self.init()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertEqual(report.created, [])
+        self.assertEqual(report.overwritten, [])
+        self.assertEqual(report.preserved, [])
+        self.assertEqual(report.gitignore_added, [])
+
+    # -- adopt-existing-repo ------------------------------------------------
+
+    def test_preserves_user_files_and_inserts_marker_once(self):
+        (self.target / "src").mkdir()
+        user_code = b"print('user model')\n"
+        (self.target / "src" / "mymodel.py").write_bytes(user_code)
+        (self.target / "README.md").write_bytes(b"# my project\n")
+        (self.target / "AGENTS.md").write_text(
+            "# My agents\n\nCustom instructions.\n", encoding="utf-8")
+        (self.target / "CLAUDE.md").write_text(
+            "user claude notes\n", encoding="utf-8")
+
+        report = self.init()
+
+        self.assertEqual((self.target / "src" / "mymodel.py").read_bytes(),
+                         user_code)
+        self.assertEqual((self.target / "README.md").read_bytes(),
+                         b"# my project\n")
+        self.assertEqual((self.target / "CLAUDE.md").read_text(encoding="utf-8"),
+                         "user claude notes\n")
+        self.assertIn("CLAUDE.md", report.preserved)
+        agents = (self.target / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertTrue(agents.startswith("# My agents\n\nCustom instructions.\n"))
+        self.assertEqual(agents.count(scaffold.BEGIN_MARKER), 1)
+        self.assertIn("protocols/workflow.md", agents)
+        self.assertIn("GLOSSARY.md", agents)
+
+        # Re-run: nothing changes, marker block not duplicated.
+        before = snapshot(self.target)
+        self.init()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertEqual(
+            (self.target / "AGENTS.md").read_text(encoding="utf-8").count(
+                scaffold.BEGIN_MARKER), 1)
+
+    def test_force_overwrites_differing_file(self):
+        (self.target / "protocols").mkdir()
+        victim = self.target / "protocols" / "workflow.md"
+        victim.write_text("user edits\n", encoding="utf-8")
+
+        report = self.init()
+        self.assertIn("protocols/workflow.md", report.preserved)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "user edits\n")
+
+        report = self.init(force=True)
+        self.assertIn("protocols/workflow.md", report.overwritten)
+        self.assertEqual(
+            victim.read_bytes(),
+            (scaffold.templates_root() / "protocols" / "workflow.md").read_bytes())
+
+    # -- .gitignore ---------------------------------------------------------
+
+    def test_gitignore_append_idempotent(self):
+        (self.target / ".gitignore").write_text(
+            "custom/\nruns/\n", encoding="utf-8")
+        report = self.init()
+        text = (self.target / ".gitignore").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("custom/\nruns/\n"))
+        lines = text.splitlines()
+        for line in scaffold._gitignore_lines(scaffold.templates_root() / "seed"):
+            self.assertIn(line, lines)
+        self.assertNotIn("runs/", report.gitignore_added)  # already present
+        self.assertIn("custom/", lines)  # unrelated line kept
+
+        before = snapshot(self.target)
+        report = self.init()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertEqual(report.gitignore_added, [])
+
+    def test_gitignore_created_when_absent(self):
+        report = self.init()
+        self.assertIn(".gitignore", report.created)
+        lines = (self.target / ".gitignore").read_text(encoding="utf-8").splitlines()
+        for line in scaffold.FALLBACK_GITIGNORE_LINES:
+            self.assertIn(line, lines)
+
+    # -- env ----------------------------------------------------------------
+
+    def test_no_venv_skips_env(self):
+        report = self.init(no_venv=True)
+        self.assertIn("--no-venv", report.env)
+        self.assertFalse((self.target / ".venv").exists())
+        self.assertEqual(report.validator_code, 0)
+
+    def test_uv_missing_skips_env(self):
+        with mock.patch.object(scaffold.shutil, "which", return_value=None):
+            report = scaffold.init(self.target, no_venv=False)
+        self.assertIn("uv not found", report.env)
+        self.assertFalse((self.target / ".venv").exists())
+        # Validator fell back to sys.executable and still ran.
+        self.assertEqual(report.validator_code, 0, report.validator_output)
+
+    def test_existing_venv_kept(self):
+        (self.target / ".venv").mkdir()
+        report = scaffold.init(self.target, no_venv=False)
+        self.assertIn("kept existing .venv", report.env)
+        self.assertEqual(list((self.target / ".venv").iterdir()), [])
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = Path(tmp.name)
+
+    def test_cli_init_subprocess(self):
+        proc = subprocess.run(
+            [sys.executable, "-m", "mlstack.cli", "init", str(self.target),
+             "--no-venv", "--repo", "Foo/bar"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        out = proc.stdout
+        self.assertIn("claude plugin marketplace add Foo/bar", out)
+        self.assertIn("claude plugin install mlstack@mlstack", out)
+        self.assertIn("codex plugin marketplace add Foo/bar", out)
+        self.assertIn("qwen extensions install Foo/bar", out)
+        self.assertIn("gemini extensions install https://github.com/Foo/bar", out)
+        self.assertIn("agy plugin install https://github.com/Foo/bar", out)
+        self.assertIn("grok plugin install Foo/bar --trust", out)
+        self.assertIn("npx skills add Foo/bar", out)
+        self.assertIn("uvx --from git+https://github.com/Foo/bar mlstack init", out)
+        self.assertIn("gh auth login", out)
+        self.assertIn("validator: exit 0", out)
+        self.assertIn("protocols/workflow.md", out)
+        self.assertTrue((self.target / "protocols" / "workflow.md").is_file())
+
+    def test_default_repo(self):
+        args = cli._parser().parse_args(["init"])
+        self.assertEqual(args.repo, "Epulruse/mlstack")
+        self.assertEqual(args.target, ".")
+
+    def test_build_dispatch_check(self):
+        fake = types.ModuleType("mlstack.build")
+        calls = []
+        fake.run = lambda argv: (calls.append(list(argv)), 0)[1]
+        with mock.patch.dict(sys.modules, {"mlstack.build": fake}):
+            rc = cli.main(["build", "--check"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls, [["--check"]])
+
+    def test_build_dispatch_plain(self):
+        fake = types.ModuleType("mlstack.build")
+        calls = []
+        fake.run = lambda argv: (calls.append(list(argv)), 3)[1]
+        with mock.patch.dict(sys.modules, {"mlstack.build": fake}):
+            rc = cli.main(["build"])
+        self.assertEqual(rc, 3)
+        self.assertEqual(calls, [[]])
+
+    def test_build_import_failure_is_graceful(self):
+        with mock.patch.dict(sys.modules, {"mlstack.build": None}):
+            rc = cli.main(["build"])
+        self.assertEqual(rc, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

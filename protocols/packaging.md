@@ -1,8 +1,8 @@
-# Packaging — Protocol Substrate, environment & command conventions
+# Packaging — Protocol Substrate, plugin distribution, environment & command conventions
 
-> Source: spec §2 (Protocol substrate & packaging), resolved tickets [09 — Protocol substrate & packaging format](../.scratch/experiment-tree-workflow/issues/09-protocol-substrate.md) + [01 — Cross-harness agent workflow portability](../.scratch/experiment-tree-workflow/issues/01-cross-harness-portability.md). Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md) — terms are used exactly as defined there. Sibling docs: [workflow.md](workflow.md), [store.md](store.md), [contract.md](contract.md), [viewer.md](viewer.md).
+> Source: spec §2 (Protocol substrate & packaging), resolved tickets [09 — Protocol substrate & packaging format](../.scratch/experiment-tree-workflow/issues/09-protocol-substrate.md) + [01 — Cross-harness agent workflow portability](../.scratch/experiment-tree-workflow/issues/01-cross-harness-portability.md). **Plugin direction: user decision 2026-12-02** ([decision record](../.scratch/plugin-packaging-research/decision.md)) — supersedes ticket 09's "no plugin packaging" ruling only; everything else 09 settled stands. Research assets: [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md), [mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md), [pstack.md](../.scratch/plugin-packaging-research/pstack.md). Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md) — terms are used exactly as defined there. Sibling docs: [workflow.md](workflow.md), [store.md](store.md), [contract.md](contract.md), [viewer.md](viewer.md).
 
-This doc owns the **Protocol Substrate** rule, the repo environment note (other docs point here for env), the `scripts/` command convention, and the optional **Packaging** shipped with the repo. It carries no workflow-loop rules (those live in [workflow.md](workflow.md)) and no store layout (that lives in [store.md](store.md)).
+This doc owns the **Protocol Substrate** rule, the plugin distribution architecture, the repo environment note (other docs point here for env), the `scripts/` command convention, and the init semantics. It carries no workflow-loop rules (those live in [workflow.md](workflow.md)) and no store layout (that lives in [store.md](store.md)).
 
 ## 1. The substrate rule
 
@@ -22,7 +22,7 @@ Root [AGENTS.md](../AGENTS.md) is a **thin entry only**. It carries exactly:
 
 1. What the repo is.
 2. The single instruction: **"read `protocols/workflow.md` and follow it"**.
-3. Pointers to the protocol docs and to [GLOSSARY.md](../GLOSSARY.md) — the vocabulary authority.
+3. Pointers to the protocol docs and to [GLOSSARY.md](../GLOSSARY.md) — the vocabulary authority — plus one line naming the mlstack plugin/init front doors (§9).
 
 It carries **no workflow rules**. All invariant content lives in the five plain-markdown docs under `protocols/`, split by source-of-truth ticket (§3).
 
@@ -43,7 +43,7 @@ Each doc is written from its resolved source ticket — codified, not re-decided
 | [store.md](store.md) | 06 | Layout tree; six record kinds + nNNN/cNNN/dNNN sequences + per-dataset version counter; YAML `safe_load` + agent-sole-text-writer; HEAD+patch anchor; single `main`; commit at BDP; worktree reproduction; ≥1-commit precondition; `runs/` gitignored; validator + checklist + lifecycle staging (§10 homing) | §3, §10 |
 | [contract.md](contract.md) | 04 + 07 | **Execution Contract** invocation + isolated subprocess; config field list; done/failed; `metrics.json` rules; artifacts + split logs; repro mandatory vs best-effort; all 07 writing norms; hypothesis/derivation writing norms; `data`-ref semantics + identity comparability + entrypoint `require()` norms (§7 homing) | §5, §6, §7 |
 | [viewer.md](viewer.md) | 03 + 08 | Read-only **Viewer**; split inspector; ancestry breadcrumb; depth badge + ★ longest path; lineage focus; comparison table; `CSafeLoader`-first scan; lazy logs/artifacts; axis labels + conspicuous markers; Findings rendering + display suppression (§10 homing) | §9, §10 |
-| [packaging.md](packaging.md) (this doc) | 09 + 01 | Substrate rule; repo environment; `scripts/` command convention; two SKILL.md copies; CLAUDE.md bridge; Gemini snippet documented; pre-approval/trusted-workspace pointers; no plugin / no subagent packaging | §2 |
+| [packaging.md](packaging.md) (this doc) | 09 + 01 (+ 2026-12-02 plugin decision) | Substrate rule; repo environment; `scripts/` command convention; plugin distribution (canonical templates, manifest families, build + drift gate, version sync); init CLI + `/mlstack-init` semantics; CLAUDE.md bridge; pre-approval/trusted-workspace pointers; no subagent packaging | §2 |
 
 Root [AGENTS.md](../AGENTS.md) (ticket 09) is the thin entry above, not a sixth protocol doc.
 
@@ -104,8 +104,8 @@ Per spec §5, the **Execution Contract** does not mandate an interpreter or venv
 Decided helpers referenced by the substrate:
 
 - **`python scripts/validate.py`** — the mandated write-time validator (stdlib + PyYAML only, read-only, `CSafeLoader`-when-available). Its contract, checklist, and severities live in [store.md](store.md); run it after every store write per [workflow.md](workflow.md).
-- **`python scripts/sync_skills.py`** — keeps the two SKILL.md copies identical (§8). Copies `.agents/skills/experiment-tree-workflow/SKILL.md` → `.claude/skills/experiment-tree-workflow/SKILL.md`.
 - The **Viewer** launch command is owned by [viewer.md](viewer.md) (Textual read-only app, on-demand launch, no daemon).
+- The **`mlstack` CLI** (`init`, `build`) is a Python package entry point run via `uvx` or the repo env (§8–§9) — not a `scripts/` helper. The old `scripts/sync_skills.py` two-copy sync helper is **retired**, replaced by `mlstack build` (§8).
 
 ## 7. Skills are strictly off the critical path
 
@@ -114,35 +114,63 @@ Skills are **strictly optional sugar**. The workflow is drivable by the plain in
 Rationale that constrains this:
 
 - **Auto-triggering is not guaranteed anywhere.** Every harness matches on `description` heuristically; **Codex may drop skills from its catalog under budget pressure**; **Gemini gates skill activation behind a permission prompt**.
-- **The plugin-channel finding** (Qoder skill delivery research): Qoder delivered its wayfinder skill through the **plugin channel**, not a skills directory — user-level marketplace → cached bytes → registry entry with `scope: "project"` + `projectPath` → enabled in project `.qoder/settings.json` → discovered via `.claude-plugin/plugin.json`'s explicit `skills` array. **A plugin cannot be delivered by repo files alone** — it needs a user-level install step, so a fresh clone would not acquire it.
+- **The plugin-channel finding** (Qoder skill delivery research): Qoder delivered its wayfinder skill through the **plugin channel**, not a skills directory — user-level marketplace → cached bytes → registry entry with `scope: "project"` + `projectPath` → enabled in project `.qoder/settings.json` → discovered via `.claude-plugin/plugin.json`'s explicit `skills` array. **A plugin cannot be delivered by repo files alone** — it needs a user-level install step, so a fresh clone would not acquire it. The 2026-12-02 direction ships plugins anyway (§8) — and this finding is exactly why the substrate stays the critical path and every plugin artifact stays optional sugar.
 - The empirical reload test (whether this Qoder installation discovers a project-level `.qoder/skills/` or `.agents/skills/` directory) was **declined by the user**. **The substrate relies on no undocumented channel.**
 
-## 8. Packaging shipped with the repo
+## 8. Plugin distribution architecture (shipped Packaging)
 
-`SKILL.md` is a de-facto cross-harness standard (the [agentskills.io](https://agentskills.io) open standard); the vendor-neutral `.agents/skills/` directory is natively read by Codex, Gemini CLI, and Cursor. The optional packaging shipped:
+User direction 2026-12-02: mlstack ships as a **harness-native plugin** installable from its own GitHub repo (`Epulruse/mlstack`, private), plus a one-command init (§9). The chosen architecture is **Option A** of [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §5: one git repo, dual manifest families, `uvx … init` front door, in-agent init skill.
 
-### One spec-core SKILL.md, two real copies
+### Canonical templates, generated everything else
 
-- **One spec-core SKILL.md**, name **`experiment-tree-workflow`**, frontmatter **`name` + `description` only** — the portable core. Qoder tolerates Claude-only frontmatter (e.g. `disable-model-invocation: true`), but **tolerance ≠ portability**; the shared core stays `name` + `description`.
-- The **body is a pointer** to `protocols/workflow.md`, so copies cannot drift in substance. The skill is a discoverability wrapper, never a second source of truth.
-- The skill **`name` matches its parent directory name** per the agentskills.io spec.
-- **Real directory copies in exactly two places:**
-  - `.agents/skills/experiment-tree-workflow/SKILL.md` (native to Codex/Gemini/Cursor)
-  - `.claude/skills/experiment-tree-workflow/SKILL.md` (Claude Code)
+- **Canonical source: `src/mlstack/templates/`** (protocols/, scripts/, seed/, skills/). **Edit templates only.**
+- **`mlstack build` regenerates every shipped artifact** from the templates:
+  - **`skills/experiment-tree-workflow/`** — the self-contained plugin bundle: `SKILL.md` + the protocol docs + helper scripts it references. Self-contained because installed plugins live in **harness caches, not the user's repo** — cross-folder `../` references break there ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §3.1, §6).
+  - **`skills/mlstack-init/`** — the in-agent init skill (§9).
+  - **The root dogfood instance** — this repo's own `AGENTS.md`/`CLAUDE.md`/`GLOSSARY.md`, `protocols/`, `scripts/`, store skeleton, and the `.agents/skills/` + `.claude/skills/` discoverability copies, so mlstack drives itself with the same substrate it ships.
+  - **All manifests** (below).
+- **Version sync**: every manifest's `version` is synced from **`pyproject.toml`** by the build. Managed harness routes deliver updates **only when the manifest version changes** ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §2.7, §5) — a stale version silently strands installed users.
+- **Drift gate**: **`mlstack build --check`** regenerates and compares; it **fails on any difference** between committed generated output and template-derived output (the generate-and-commit + CI-gate pattern, [pstack.md](../.scratch/plugin-packaging-research/pstack.md) §3.2, §8). Run it before committing template edits and in CI. **Never hand-edit generated files.**
+- **Copies, not symlinks** — Windows symlink behaviour is a known caveat, and Codex drops symlinks when copying a plugin into its cache. This replaces the old "two SKILL.md copies + `scripts/sync_skills.py`" model: one canonical template set, one build, real copies everywhere.
+
+### Manifest families — who reads what
+
+Two manifest families are converging across the harnesses in scope; one git repo carrying both is installable by all of them ([harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §1–§3, primary docs fetched 2026-12-01):
+
+| Manifest (generated) | Family | Native readers | Compat / convert readers |
+|---|---|---|---|
+| `plugin.json` (root) | **Agent Plugins v1.0.0** ([agent-plugins.org](https://agent-plugins.org/)) | Codex, Grok Build, Qwen Code | — |
+| `.claude-plugin/plugin.json` + `.claude-plugin/marketplace.json` | **Claude plugin + marketplace** | Claude Code | Codex (legacy-compatible marketplace), Grok (`.claude-plugin/` indexes), Qwen (install-with-conversion), Antigravity (`agy plugin import claude`) |
+| `gemini-extension.json` | Gemini extension | Gemini CLI | — |
+| `.antigravity-plugin/plugin.json` | Antigravity plugin | `agy` (takes precedence over root `plugin.json`) | — |
+
+Agent Plugins v1 scope is exactly **skills + MCP**; commands, hooks, agents, rules, LSP are out of scope and vendor-specific — **ship skills only** (§10).
+
+### Self-marketplace
+
+The repo **is its own marketplace**: `.claude-plugin/marketplace.json` names marketplace **`mlstack`** with one plugin entry, `source: "./"`. No central-registry acceptance is needed ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §1–§2; [pstack.md](../.scratch/plugin-packaging-research/pstack.md) §8). Per-harness install commands:
+
+| Harness | Install |
+|---|---|
+| Claude Code | `claude plugin marketplace add Epulruse/mlstack` then `claude plugin install mlstack@mlstack` |
+| Codex CLI | `codex plugin marketplace add Epulruse/mlstack` then install/enable in the `/plugins` TUI (no non-interactive install subcommand) |
+| Qwen Code | `qwen extensions install Epulruse/mlstack` |
+| Gemini CLI | `gemini extensions install https://github.com/Epulruse/mlstack` |
+| Antigravity CLI (`agy`) | `agy plugin install https://github.com/Epulruse/mlstack` |
+| Grok Build (Cursor) | `grok plugin install Epulruse/mlstack --trust` (without `--trust` the install warns and stops) |
+| Broad fallback | `npx skills add Epulruse/mlstack` (editable skill copies; Node ≥ 22.20; manual updates) |
+
+**Pick one route per harness** — plugin install and `npx skills add` are exclusive; installing both leaves every skill twice. The repo is **private**: every git-based route uses the user's existing git credentials (`gh auth login`), never prompts.
+
+### Skill content rules
+
+- **`experiment-tree-workflow`**: frontmatter **`name` + `description` only** — the portable core (Qoder tolerates Claude-only frontmatter, but **tolerance ≠ portability**). The skill **`name` matches its parent directory name** per the [agentskills.io](https://agentskills.io) spec. The bundle is self-contained for cache-resident reading, but **the working authority is always the project's own `protocols/` + store** — the skill is a discoverability wrapper, never a second source of truth.
+- **`mlstack-init`**: user-invoked init skill (§9).
+- The dogfood instance's `.agents/skills/` (native to Codex/Gemini/Cursor) and `.claude/skills/` (Claude Code) copies are generated from the same canonical skill templates — real copies, never hand-edited.
 
 ### No Qoder-specific treatment
 
-**No `.qoder/skills/` copy and no Qoder-specific treatment** — standing user ruling (2026-12-01): **Qoder and Qwen Code intentionally stay Claude-Code-format-compatible and ride on the `.claude/` copy.** Verified compatibility evidence: Qoder consumes the `.claude-plugin/plugin.json` manifest and tolerates Claude-only frontmatter. Directory-level `.claude/skills/` discovery is **unverified but moot** — skills are off the critical path (§7) and `AGENTS.md` is Qoder's native default context file.
-
-### Copies, not symlinks
-
-**Copies, not symlinks** — Windows symlink behaviour is a known caveat. Keep the copies identical with the sync helper:
-
-```
-python scripts/sync_skills.py
-```
-
-It copies `.agents/skills/experiment-tree-workflow/SKILL.md` → `.claude/skills/experiment-tree-workflow/SKILL.md`. **Edit the `.agents/` copy, then run the sync** — never edit the two copies independently.
+**No `.qoder/skills/` copy, no `.qoder-plugin/` manifest, and no Qoder-specific treatment** — standing user ruling (2026-12-01): **Qoder and Qwen Code intentionally stay Claude-Code-format-compatible** and ride the Claude-format surface. Verified compatibility evidence: Qoder consumes the `.claude-plugin/plugin.json` manifest and tolerates Claude-only frontmatter; Qwen loads Agent Plugins v1 natively and converts Claude plugins at install time. Directory-level `.claude/skills/` discovery is **unverified but moot** — skills are off the critical path (§7) and `AGENTS.md` is Qoder's native default context file.
 
 ### CLAUDE.md bridge (shipped)
 
@@ -159,11 +187,11 @@ A **one-line root [CLAUDE.md](../CLAUDE.md) containing `@AGENTS.md` is shipped**
 | Qoder CLI | **Native default context file**; upward search from cwd stopping at `.git`. |
 | Cursor / Grok Build | Native **root + nested**; both surfaces (Agents Window and Terminal UI) read `AGENTS.md`; more specific wins. |
 | Claude Code | Native fallback **≥ v2.1.277**, read directly only when no `CLAUDE.md`/`CLAUDE.local.md` exists in cwd or above (hence the shipped bridge). |
-| Gemini CLI | **One settings line** (`context.fileName`, below). |
+| Gemini CLI | Extension install ships `gemini-extension.json`; without it, **one settings line** (`context.fileName`, below). |
 
-### Gemini snippet — documented, not shipped
+### Gemini settings snippet — documented alternative
 
-The Gemini `context.fileName` snippet is **documented here, not shipped** as `.gemini/` config. Gemini CLI's `settings.json` `context.fileName` accepts a list:
+For Gemini CLI users who do not install the extension, the `context.fileName` snippet is **documented here, not shipped** as `.gemini/` config. Gemini CLI's `settings.json` `context.fileName` accepts a list:
 
 ```json
 {
@@ -173,21 +201,55 @@ The Gemini `context.fileName` snippet is **documented here, not shipped** as `.g
 
 A user who drives the workflow with Gemini CLI adds this one line to their settings; the repo ships no `.gemini/` directory.
 
-## 9. What is NOT packaged
+## 9. Init: one command, two front doors
 
-### No plugin packaging
+Init scaffolds an **experiment project** (substrate + store skeleton); plugin install targets the **harness**. They are separate steps, and init works without any plugin installed.
 
-**No plugin packaging** — a plugin needs a **user-level install step** and is **not clone-deliverable** (the Qoder plugin-channel finding, §7). A fresh clone must acquire the whole workflow from repo files alone.
+**Shared semantics (both front doors):**
+
+- **Idempotent adopt-or-create.** An existing mlstack project is **adopted** (missing substrate files added, existing ones left intact); a fresh directory is **created new**. Re-runs converge, never duplicate.
+- **Never touch existing user code.** Init writes only mlstack-owned substrate files (`AGENTS.md`, `CLAUDE.md`, `GLOSSARY.md`, `protocols/`, `scripts/`, store skeleton). Existing user files are preserved.
+- **All state project-local** (§4). Init writes **no user-global config** — pstack's `~/.claude/rules/…` pattern is explicitly rejected ([pstack.md](../.scratch/plugin-packaging-research/pstack.md) §9).
+- Creates an **optional uv `.venv`** (`--no-venv` skips it), **runs the validator** on the resulting store, and **prints the per-harness install commands** (§8).
+
+### Front door 1 — CLI via uvx
+
+```
+uvx --from git+https://github.com/Epulruse/mlstack mlstack init
+```
+
+- `uvx` runs the CLI in a **temporary isolated env** — zero-install, no PyPI ([uv tools guide](https://docs.astral.sh/uv/guides/tools/); [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §4).
+- **The repo is private → git credentials required** (`gh auth login` or a credential manager). **Local-checkout fallback**: `uvx --from <path-to-mlstack> mlstack init`.
+- Full form: **`mlstack init [TARGET] [--force] [--no-venv] [--repo OWNER/REPO]`**. `TARGET` defaults to the current directory. `--no-venv` skips `.venv` creation. `--force` re-applies mlstack-owned files over an existing adoption (user code still never touched). `--repo OWNER/REPO` supplies the GitHub repo identity used in the printed install commands.
+- Persistent CLI optional: `uv tool install git+https://github.com/Epulruse/mlstack`.
+
+### Front door 2 — in-agent `/mlstack-init` skill
+
+A **user-invoked skill** shipped in the plugin (`skills/mlstack-init/`): **explore → confirm → init → verify → report**.
+
+1. **Explore** the target repo: existing substrate? git remote? store already present?
+2. **Confirm** the plan with the human (recommend-first, never write unconfirmed).
+3. **Init** — run the same adopt-or-create semantics as the CLI.
+4. **Verify** — run the validator.
+5. **Report** what was written + the per-harness install commands.
+
+Anatomy borrowed from `setup-matt-pocock-skills` ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §4) and `/setup-pstack` ([pstack.md](../.scratch/plugin-packaging-research/pstack.md) §6): prompt-driven, idempotent, preserves user edits. The skill is sugar — the CLI front door works with no plugin installed.
+
+## 10. What is NOT packaged
 
 ### No subagent packaging — packaging ≠ runtime delegation
 
-**No subagent packaging** — subagent mechanisms have **zero cross-harness portability** (vendor-specific discovery paths, markdown-vs-TOML formats, local-vs-cloud semantics).
+**No subagent packaging** — subagent mechanisms have **zero cross-harness portability** (vendor-specific discovery paths, markdown-vs-TOML formats, local-vs-cloud semantics). The plugin ships **skills only**: no `agents/`, hooks, commands, rules, or MCP servers.
 
 **Packaging ≠ runtime delegation.** The four **Roles** (proposer, executor, analyst, recorder) are **plain-text briefing contracts**, not shipped agent definitions. Every harness has subagents and the briefing is portable text, so the driving agent **delegates to runtime subagents in its own Harness at will** — **delegation-first**, with **no privileged single-agent-sequential fallback**. "Do it all yourself" is merely the zero-outsourcing degenerate case, never a recommended default. The loop, role briefings, and delegation hygiene live in [workflow.md](workflow.md).
 
 Per-harness subagent wrappers (`.claude/agents/`, `.qoder/agents/`, `.gemini/agents/`, `.codex/agents/`) remain **user-optional sugar** — never shipped, never a substrate dependency.
 
-## 10. Per-harness pre-approval / trusted workspace
+### No user-global workflow state
+
+Plugin installs live in the harness's own cache — that is the harness's business, never workflow state. The workflow and init write **only project files** (§4, §9).
+
+## 11. Per-harness pre-approval / trusted workspace
 
 **Assume permission prompts exist.** Unattended workflow steps need pre-approval / permission modes configured per harness — a **packaging concern, not a substrate concern**. This doc gives **pointers to each harness's permission docs, never baked config**: the repo ships no permission allowlists, sandbox settings, or trust configuration. Configure these in your own harness/user settings if you want unattended runs.
 

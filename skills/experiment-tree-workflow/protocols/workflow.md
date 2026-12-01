@@ -1,0 +1,330 @@
+# Experiment Tree Workflow — Operating Protocol
+
+This is the **entry doc**. A fresh driving session runs the whole workflow from the plain
+instruction **"read `protocols/workflow.md` and follow it"**. Follow the steps below; pull
+store, contract, viewer, and packaging detail from the sibling docs as referenced. The
+workflow is a harness-neutral **Protocol Substrate**: any **Harness** that reads files and
+runs commands can drive it. No skill machinery and no harness-specific feature is on the
+critical path.
+
+Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md). Use its terms exactly.
+
+## Protocol docs
+
+| Doc | Pull from it |
+|---|---|
+| `workflow.md` (this doc) | The loop; **Roles**; **Branch Decision Point** placement + checklist; **Run Allowance**; **Gate** mechanical binding; failure/retry + debug cap; commit-at-BDP; stop triggers; optional **Conclusion** ledger |
+| [store.md](store.md) | Store layout; record kinds + schemas + id sequences; canonical `config_hash`/`fingerprint` formulas; git anchor mechanics; write-time validator checklist |
+| [contract.md](contract.md) | **Execution Contract** invocation + config fields; metrics rules; hypothesis/derivation and analysis/verdict writing norms; evidence floor |
+| [viewer.md](viewer.md) | Read-only **Viewer**: launch/scan, derived renderings, conspicuous markers, **Finding** display |
+| [packaging.md](packaging.md) | Command conventions + repo environment; optional **Packaging** wrappers |
+
+## Quickstart: repo environment & commands
+
+- **Fresh project? Initialize it first.** Front door:
+  `uvx --from git+https://github.com/Epulruse/mlstack mlstack init` (private repo — git
+  credentials required, e.g. `gh auth login`; local checkout:
+  `uvx --from <path-to-mlstack> mlstack init`). In-agent alternative: install the mlstack
+  plugin and run `/mlstack-init`. Init is idempotent (adopt-existing or create-new) and never
+  touches existing user code; detail in [packaging.md](packaging.md). An already-initialized
+  repo skips straight to the steps below.
+- Run **every command with cwd = repo root**. Use **repo-relative paths** everywhere. Keep
+  **all state in repo files**.
+- The repo ships a `.venv`. On Windows, run helpers from repo root as:
+
+  ```
+  .venv\Scripts\python.exe scripts\<name>.py
+  ```
+
+  The protocol docs write helper invocations as `python scripts/<name>.py`; that convention
+  **assumes the repo environment is active**. Environment and command detail:
+  [packaging.md](packaging.md).
+- Read every structured record as YAML with `safe_load` semantics: use **`CSafeLoader` when
+  available, falling back to `SafeLoader`; never the full Loader**.
+- You (the agent) are the **sole text-writer** of the store. Author and edit records as text
+  with file tools. **No program ever does load→dump.** The Viewer and the validator only read.
+- Work on a **single `main` branch, linear history**. The **node store is the topology
+  authority**; git is only the code-snapshot mechanism, never a second authority.
+- **Precondition:** the repo must have **at least one commit before the first execution**, or
+  there is no HEAD to anchor a **Code Snapshot**.
+
+## Roles — delegation-first
+
+Four named **Roles** — **proposer**, **executor**, **analyst**, **recorder** — are
+**outsourceable units of work**, each defined by a plain-text briefing contract below. They
+are *not* hats one agent marches through in sequence.
+
+**Standing ruling — delegation-first, no privileged sequential fallback.** Outsource whatever
+you choose to runtime subagents of your own Harness at will. "Do it all yourself" is merely
+the **zero-outsourcing degenerate case** — never a recommended default. **Never present
+sequential enactment as a mode choice.** How much to outsource is a **runtime dial, not a spec
+mode**. Roles need no shipped subagent definitions and no cross-harness subagent standard: the
+briefing is portable text and every Harness has subagents. Every role maps to plain protocol
+steps any file-reading, command-running Harness can enact — never to harness machinery.
+
+| Role | Output (the work unit) | Binding constraints |
+|---|---|---|
+| **proposer** | planned nodes + hypothesis/derivation | Consumes **current best together with its Comparable Set definition**; drafts candidate child nodes as `planned` with a config draft + hypothesis/derivation per the [contract.md](contract.md) writing norms; surfaces fingerprint collisions. |
+| **executor** | contract subprocess runs | Per approved node + pre-registered continuations within allowance: freeze config, capture `code_ref`, run the contract subprocess; the entrypoint evaluates the **Gate**. Reproduction via detached worktree, never in-place under a running experiment. |
+| **analyst** | node `analysis` + Comparison verdict | Writes the node's mutable `analysis`; authors cross-branch **Comparisons** carrying `sample` + `claim` against the evidence floor; flags anomalies. |
+| **recorder** | node / Decision / Comparison text | **Hand-written agent text** (driving agent or delegated subagent), **never program load→dump**; single writer at a time. Writes the **Decision** at the BDP and the node record after a run. |
+
+**Delegation hygiene** (constraints on outsourcing, *not* a fallback):
+
+- Keep the store **single-writer-at-a-time**.
+- Keep the **Branch Decision Point** with the **human + driving-agent conversation**. **Never
+  outsource it.**
+
+## Node rules the loop relies on
+
+Schemas and layout: [store.md](store.md). Config fields and writing norms:
+[contract.md](contract.md).
+
+**Lifecycle — six statuses.** A node is created at proposal time, so a Branch Decision Point
+can point at it before any compute is spent.
+
+| Status | Meaning |
+|---|---|
+| `planned` | Proposed, not yet executed. Config/hypothesis/title still editable in place. |
+| `running` | Executing. Identity + config + parents are frozen. |
+| `done` | Executed successfully (exit 0 + valid `metrics.json`). |
+| `failed` | Executed unsuccessfully (anything else). |
+| `abandoned` | Terminal: proposed, never executed. |
+| `pruned` | Terminal: executed, branch judged dead. |
+
+- While `planned`, edit config/hypothesis/title **in place**; revise a proposal instead of
+  chaining proposals.
+- On entering `running`, **freeze identity + config + parents**. Any later config change = **a
+  new node with the old one as parent**. The config becomes the **Frozen Config**.
+- The contract produces only `running → done | failed`. **You write all other transitions.**
+- **Prune and abandon are statuses, never deletions.** No node is ever removed; pruned history
+  stays inspectable.
+- `title`, `status`, and `analysis` stay mutable after execution; git is the audit trail.
+- **Same-config re-runs and seed-only variants are always new nodes** (`parents: [original]`),
+  never overwrites. Retrying a failed run is a `debug` child, not a second attempt at the same
+  node.
+- **Parents must have executed** (`done`/`failed`/`pruned`); a parent's sequence must be lower
+  than the child's. `parents` asserts **influence provenance, not configuration inheritance** —
+  write the full self-contained config. A prose `derivation` is **mandatory when `parents` is
+  non-empty**.
+
+**Derived node kind — computed, never stored.** Fixed priority chain (first match wins):
+
+1. `draft` — no parents.
+2. `merge` — multiple parents, **always**.
+3. `debug` — parent failed.
+4. `replication` — single parent whose **execution-relevant config subtree** differs from the
+   parent's **only in `seed`** (or not at all). The subtree is `entrypoint`, `seed`, `data`,
+   `hyperparams`, `primary_metric`, `env` — **excluding `hypothesis` and `parents`**.
+   Fingerprint equality is the special case where the seed is unchanged.
+5. `improve` — otherwise.
+
+Multi-parent wins over replication (**a multi-parent node is never folded**); `debug` outranks
+`replication`. Only `hyperparams.seed_semantics: init` yields independent replicates.
+
+**Fingerprint — advisory dedup key.** `fingerprint` = hash(**frozen config + git commit anchor
++ dirty patch content**); the patch must be included. It is **not a uniqueness constraint**: on
+collision, neither refuse nor stay silent — **surface the collision at the Branch Decision
+Point** and let the human decide. An executed node's fingerprint must recompute to the stored
+value (blocking validator check). Canonical `config_hash`/`fingerprint` formulas:
+[store.md](store.md).
+
+## The loop
+
+Sequence: **orient → propose → BDP (decide + commit) → execute → record → analyze →
+continue-or-return**.
+
+### 1. Orient (session start / resume)
+
+This is how an interrupted session resumes.
+
+1. Scan the store with `CSafeLoader` (fall back to `SafeLoader`): `experiments/*/node.yaml`
+   plus each `config.yaml`.
+2. Read `decisions/` → take the **latest Decision**.
+3. **Derive** remaining **Run Allowance** + **current best** + its **Comparable Set**. These
+   are derived, never stored.
+4. Present them, then **continue within allowance** or **return to a BDP**.
+
+If no Decision exists yet, there is nothing to resume — proceed to **Propose**.
+
+### 2. Propose (proposer)
+
+- Consume **current best together with its Comparable Set definition**.
+- Draft candidate child nodes as `planned`: a config draft + hypothesis/derivation per the
+  [contract.md](contract.md) writing norms (a child's `hypothesis` states the expected effect
+  and its direction; its `derivation` says which parent reading it builds on).
+- State the direction's **pre-registered continuations** in the proposal/config prose — which
+  **Gate** unlocks which follow-on runs (gate-passed seed expansion, external-evaluation
+  unlock) — so the BDP approval covers them.
+- **Surface fingerprint collisions** (advisory — surfaced at the BDP, never refused).
+
+### 3. Branch Decision Point (human + driving agent; never outsourceable)
+
+A BDP approves a **direction** — pointing at concrete planned nodes — and grants a **Run
+Allowance** of N runs. It happens **in the conversation, never in the Viewer** (the Viewer is a
+read-only evidence lens; see [viewer.md](viewer.md)).
+
+**Present this checklist:**
+
+- **Current best + its Comparable Set definition** (same **Primary Metric** key + same **Data
+  Identity** + `done`; identity compares by **Dataset Version** id string). A gate-breached
+  best carries the **derived ⚠ gate marker** — ranking unchanged, nothing stored.
+- **Proposals** (the planned nodes).
+- **Gate outcomes** (`gate.*` diagnostics).
+- **Graded evidence** (the Comparisons' `claim`s).
+- **Fingerprint collisions**.
+- **Advisory Findings** surfaced since the last BDP.
+
+**Graded evidence per action** (the evidence bar, not a prohibition):
+
+- `extend` may rest on `unconfirmed` evidence.
+- `prune` and `merge` require `confirmed` evidence **or** an explicit recorded `override`
+  statement that the human is deciding against the data — **human judgement, not data**.
+- The human may always cross the bar, provided it is recorded.
+
+**The human picks action + targets and grants allowance.** Then:
+
+1. The **recorder writes the Decision** `decisions/dNNN-slug.yaml` (own monotonic sequence, one
+   per BDP) with fields: `action` (`extend`/`prune`/`merge`/`stop`), `targets` (node ids),
+   `allowance` (granted runs, positive integer), `evidence` (Comparison id + claim refs),
+   `override` (statement when deciding against the data), `created_at`. **No self-referential
+   sha.**
+2. **git commit** the store state (Decision + new planned nodes + Comparisons + analysis).
+   **The commit message references `dNNN`**, so `git log --grep dNNN` anchors Decision→commit.
+
+Commit **at Branch Decision Points, not per node**. No per-node tags. The human's choice lives
+**only in the Decision**; the Comparison stays the evidence record.
+
+### 4. Execute (executor)
+
+Per approved node + pre-registered continuations **within allowance**:
+
+1. **Freeze the config** as the node enters `running` (identity + config + parents freeze).
+2. **Capture `code_ref`** = HEAD sha at execution start + dirty patch:
+   - Dirty test: `git status --porcelain=v1 -z`.
+   - A dirty tree is **allowed to run, but the patch is mandatory**. Capture with **`git add -N`
+     (intent-to-add) first**, then **`git diff HEAD --binary`** → `patch.diff` (present only
+     when dirty; must cover untracked files).
+3. **Run the contract subprocess** per [contract.md](contract.md):
+
+   ```
+   python <entrypoint> --config experiments/<id>/config.yaml --out runs/<id>
+   ```
+
+   cwd = repo root; one isolated subprocess; capture stdout → `runs/<id>/run.log`, stderr →
+   `runs/<id>/run.err.log`. The **entrypoint evaluates the Gate** and emits `gate.<name>` = 0/1
+   diagnostics. The out dir is 1:1 with the node id and never reused.
+4. Set status: **exit 0 + valid `metrics.json` = `done`; anything else = `failed`**. **Gate
+   failure does not change `done`.**
+
+**Reproduction:** `git worktree add --detach <temp dir> <sha>` then `git apply patch.diff`.
+**Never in-place `git checkout`** under a running experiment.
+
+### 5. Record (recorder; hand-written text, no load→dump)
+
+1. Write the node record: **metrics copied in** from `metrics.json`, `code_ref`, `status`,
+   `decision` ref; compute `config_hash`/`fingerprint` per the [store.md](store.md) canonical
+   formulas. **Single writer at a time.**
+2. **Run the validator after every store write** (all record kinds — Experiment Node /
+   Decision / Comparison / Dataset Version):
+
+   ```
+   .venv\Scripts\python.exe scripts/validate.py
+   ```
+
+   (environment per [packaging.md](packaging.md); `python scripts/validate.py` when the repo
+   env is active). The validator is read-only; it reports to stdout, **exit 0 = clean or
+   advisory-only, exit 1 = blocking**.
+
+**Blocking is a protocol rule, not a physical gate.** The loop is **write → validate → repair**:
+
+- A **blocking Finding** must be **repaired and re-validated before the loop proceeds**.
+  **Mechanical repairs** (missing field, dangling ref, stored arithmetic) are your own job — no
+  human needed. **Escalate to the human only when the repair itself requires a decision.**
+- An **advisory Finding** never blocks; **surface it at the next BDP**.
+- **Findings are derived, never persisted as records.**
+
+The full checklist and lifecycle staging live in [store.md](store.md). The validator also runs
+on Viewer launch and on demand.
+
+### 6. Analyze (analyst)
+
+- Write the node's mutable `analysis`: conclusion against its **Hypothesis** (supported /
+  refuted / uncertain), anomalies and suspicions, next step. Writing norms:
+  [contract.md](contract.md).
+- Author cross-branch **Comparisons** (`comparisons/cNNN-slug.yaml`, own sequence, ≥2 nodes)
+  carrying `question`, `verdict`, `sample` (the node-id list actually counted per compared
+  node), and `claim` (`confirmed`/`unconfirmed`), against the **evidence floor**
+  ([contract.md](contract.md)): every sample value listed + mean + range(min–max); `confirmed`
+  requires delta greater than the range across **≥2 independent replicates** (`init` semantics
+  only). **No arithmetic is stored** in a Comparison; sample membership is a judgement that
+  leaves a trace.
+- **Flag anomalies** — they route to the next BDP.
+
+### 7. Continue or return
+
+| Condition | Route |
+|---|---|
+| Allowance remains **and** next is a pre-registered continuation (gate-passed seed expansion / ≤3 debug) | back to **4** (auto-execute) |
+| Gate blocks / allowance exhausted / debug cap / anomaly / hypothesis failure | back to **2–3** (next BDP) |
+| Stop / all branches pruned | **end** |
+
+## Run Allowance
+
+- The budget unit is the **executed node count** — runs, not GPU-hours or wall-clock. Every
+  executed node (`done`/`failed`, **including debug and replication**) consumes **1** allowance.
+- Allowance is attached **per Decision**; there is **no global budget**.
+- **Remaining allowance is derived, never stored**: granted `allowance` − executed nodes
+  referencing that Decision (the node's `decision` ref).
+- **Allowance accounting (executed ≤ granted) is a blocking write-time check.**
+
+## Gate mechanical binding
+
+- The entrypoint evaluates the **Gate** and records `gate.*`; the loop reads `gate.*`.
+- A **failed gate mechanically blocks the branch's pre-registered continuation** (further seeds
+  / external-evaluation unlock) and **forces a BDP**. You **may not pass it autonomously**.
+- **Override** = a human decision recorded in the Decision.
+- **Continuing past a failed gate means a new node + a new pre-registered gate — never a relaxed
+  one.** A threshold is never relaxed afterwards to keep a result.
+- This binding is a **protocol norm in this doc, not a machine check** (which gate governs which
+  continuation is config prose).
+
+## Failure kinds & the debug cap
+
+Two failure kinds, handled differently:
+
+- **Implementation failure** (crash / contract breach) → a **`debug` child** (a new node). An
+  implementation-fix debug child **auto-executes within allowance, no new BDP** (hypothesis
+  unchanged, direction already approved). Its **derivation names the failure fixed** and its
+  **hypothesis is inherited**. A "debug" that **changes the hypothesis/direction is a new
+  proposal → BDP**, not an auto-continuation.
+- **Hypothesis failure** (the run executed but the gate failed / the result is negative) → a
+  **`prune`/`extend` Decision at a BDP**. Hypothesis failure is **never auto-handled**.
+
+**Debug cap:** **≤3 consecutive debug nodes per failure lineage**, then a **forced BDP**.
+Writing a **4th consecutive debug node in a failure lineage with no intervening Decision is a
+blocking Finding** — return to a BDP. A **new Decision** after the forced BDP re-authorizes and
+**restarts the count**. The cap is blocking so you cannot grind past an unbounded debug chain.
+
+## Stop triggers & branch death
+
+Stop on any of:
+
+- The **human stops at a BDP**.
+- **Allowance is exhausted with no viable continuation**.
+- **All live branches are pruned**.
+
+**Branch death = a `prune` Decision at a BDP** (status + evidence bar), **never automatic**.
+
+## Conclusion ledger (optional convention)
+
+An **optional, append-only, project-level knowledge-ledger convention** — the **Conclusion** —
+kept at an optional root `conclusions.md`. It is **not a required record kind**; the **DAG +
+Decision remain the authority**, and the workflow stays domain-neutral.
+
+- Each entry is a **numbered statement + confidence grade + evidence links** to Experiment
+  Nodes, Comparisons, and Decisions (+ status).
+- **New conclusions may not erase historical counter-examples.**
+- **Re-grading an old conclusion is recorded as a new entry, never an edit.**
+- If present, the ledger gets at most **advisory** write-time checks (id uniqueness/monotonic +
+  evidence-ref resolution).

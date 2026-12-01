@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mlstack"
+version = "0.1.0"
+description = "Experiment Tree Workflow — personal ML-research agent workflow (experiment lineage DAG, human Branch Decision Points), packaged as a harness-native plugin."
+requires-python = ">=3.12"
+dependencies = [
+    "pyyaml>=6.0.4",
+    "textual==8.2.8",
+]
+
+[project.scripts]
+mlstack = "mlstack.cli:main"
+
+# src layout; templates/ ships as package data inside the mlstack package,
+# so both the wheel and the sdist carry the canonical templates.
+[tool.hatch.build.targets.wheel]
+packages = ["src/mlstack"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/mlstack", "tests"]

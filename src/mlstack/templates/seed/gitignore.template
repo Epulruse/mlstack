@@ -1,0 +1,27 @@
+# Execution outputs — wholly gitignored (spec §3)
+runs/
+
+# Large corpora / audio / features — hash-pinned in the registry, not committed (spec §7)
+data/**/*.zip
+data/**/*.tar
+data/**/*.gz
+data/**/*.npz
+data/**/*.npy
+data/**/*.h5
+data/**/*.hdf5
+data/**/*.pt
+data/**/*.pth
+data/**/*.wav
+data/**/*.mp3
+data/**/*.flac
+data/**/*.ogg
+data/**/*.m4a
+
+# Repo-local environment (uv venv; deps: PyYAML + Textual)
+.venv/
+
+# Session / tooling locals
+.qwen/
+.qoder/settings.local.json
+__pycache__/
+*.pyc

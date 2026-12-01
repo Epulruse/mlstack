@@ -1,0 +1,98 @@
+# mlstack
+
+A personal ML research workflow, packaged as a harness-native plugin with one-command init. An agent explores an experiment space recorded as an **Experiment Tree** — a lineage DAG of experiment nodes — while the human steers direction at **Branch Decision Points**. The workflow itself is a harness-neutral **Protocol Substrate**: plain protocol documents and file conventions, drivable by any agent harness through the single instruction *"read `protocols/workflow.md` and follow it"*. The plugin is optional discoverability sugar, never a prerequisite.
+
+- Vocabulary authority: [GLOSSARY.md](GLOSSARY.md) — use its terms exactly.
+- Operating protocol: [protocols/workflow.md](protocols/workflow.md) (entry doc) and its siblings under [`protocols/`](protocols/).
+- Design spec (handoff; source of truth for rationale): [`.scratch/experiment-tree-workflow/spec.md`](.scratch/experiment-tree-workflow/spec.md).
+- Packaging & init rules: [protocols/packaging.md](protocols/packaging.md); direction record: [`.scratch/plugin-packaging-research/decision.md`](.scratch/plugin-packaging-research/decision.md).
+
+This repo is both the **mlstack tool** (CLI + canonical templates) and its own **dogfood instance** (the root `protocols/`, `scripts/`, and store are generated from the templates and driven by the same workflow).
+
+## Quickstart — initialize a project
+
+One command, straight from the git repo (requires [uv](https://docs.astral.sh/uv/); no PyPI, no install):
+
+```
+uvx --from git+https://github.com/Epulruse/mlstack mlstack init
+```
+
+- **The repo is private.** Git credentials are required — run `gh auth login` (or configure a credential manager) first. Local-checkout alternative: `uvx --from <path-to-mlstack> mlstack init`.
+- **Idempotent adopt-or-create**: an existing mlstack project is adopted, a fresh directory is scaffolded new. Init never touches existing user code.
+- Creates an optional uv `.venv` (`--no-venv` to skip), runs the validator, and prints the per-harness install commands.
+- Full form: `mlstack init [TARGET] [--force] [--no-venv] [--repo OWNER/REPO]` (`TARGET` defaults to the current directory).
+
+**In-agent alternative:** install the plugin (below), then run `/mlstack-init` — it explores the repo, confirms the plan with you, runs init, verifies, and reports.
+
+## Install the plugin (per harness)
+
+The repo is its own marketplace (`.claude-plugin/marketplace.json`, marketplace `mlstack`, plugin source `./`). All git-based installs use your existing git credentials (private repo).
+
+| Harness | Install |
+|---|---|
+| Claude Code | `claude plugin marketplace add Epulruse/mlstack` then `claude plugin install mlstack@mlstack` |
+| Codex CLI | `codex plugin marketplace add Epulruse/mlstack` then install/enable in the `/plugins` TUI |
+| Qwen Code | `qwen extensions install Epulruse/mlstack` |
+| Gemini CLI | `gemini extensions install https://github.com/Epulruse/mlstack` |
+| Antigravity CLI (`agy`) | `agy plugin install https://github.com/Epulruse/mlstack` |
+| Grok Build (Cursor) | `grok plugin install Epulruse/mlstack --trust` |
+| Broad fallback (editable skill copies) | `npx skills add Epulruse/mlstack` |
+
+Notes:
+
+- **Pick one route per harness.** Plugin install and `npx skills add` are exclusive — installing both leaves you with every skill twice.
+- Codex has no non-interactive `plugin install` subcommand; use the `/plugins` browser. Grok requires `--trust` (without it the install warns and stops).
+- `npx skills` needs Node ≥ 22.20 and repo access; it copies editable skill files (update manually with `npx skills update`).
+- The plugin ships two skills: `experiment-tree-workflow` (self-contained workflow bundle) and `mlstack-init` (in-agent initializer). Installing the plugin is **never required** — see the substrate guarantee below.
+
+## Daily use
+
+- **Drive the workflow:** read [`protocols/workflow.md`](protocols/workflow.md) and follow it. The loop, Roles, Branch Decision Points, and Run Allowances are all there; pull store/contract/viewer/packaging detail from the sibling docs as referenced.
+- **Viewer** (read-only TUI lens onto the Experiment Tree), from the repo root:
+
+  ```
+  .venv\Scripts\python.exe scripts\viewer.py
+  ```
+
+  POSIX: `.venv/bin/python scripts/viewer.py`. Language defaults to auto (system locale `zh*` → Chinese, else English); override with `--lang {en,zh}`. Branch decisions happen in the agent conversation, never in the Viewer.
+- **Validator:** `python scripts/validate.py` with the repo env active — run after every store write. Exit 0 = no blocking Findings; exit 1 = blocking (repair before continuing).
+
+## Repo layout
+
+```
+mlstack/
+├── src/mlstack/              # Python CLI (init, build) — hand-written
+│   └── templates/            # CANONICAL source: protocols/, scripts/, seed/, skills/
+├── skills/                   # GENERATED plugin bundles: experiment-tree-workflow/, mlstack-init/
+├── plugin.json               # GENERATED — Agent Plugins v1 (Codex / Grok / Qwen native)
+├── .claude-plugin/           # GENERATED — plugin.json + marketplace.json (Claude native; Codex/Grok compat; Qwen convert; agy import)
+├── gemini-extension.json     # GENERATED — Gemini CLI extension
+├── .antigravity-plugin/      # GENERATED — plugin.json (agy native)
+├── AGENTS.md CLAUDE.md GLOSSARY.md   # GENERATED root dogfood instance
+├── protocols/ scripts/       # GENERATED dogfood substrate
+├── experiments/ comparisons/ decisions/ …   # dogfood store (skeleton generated; records agent-written)
+├── tests/                    # hand-written stdlib-unittest suite
+└── .scratch/                 # handoff: spec, planning map, research assets (not generated)
+```
+
+- **Edit canonical templates only** (`src/mlstack/templates/`). `mlstack build` regenerates every generated artifact — plugin bundles, manifests, and the root dogfood instance — with versions synced from `pyproject.toml`.
+- **`mlstack build --check` is the drift gate**: it fails if committed generated output differs from what the templates produce. Run it before committing template edits (and in CI). Never hand-edit generated files.
+
+## Substrate guarantee
+
+The plugin is optional. A fresh clone with **nothing installed** still drives the full workflow: `AGENTS.md` → *"read `protocols/workflow.md` and follow it"*. No skill machinery, no auto-triggering, no harness-specific feature on the critical path; all state lives in repo files. Anything a harness must install before the workflow works is not substrate. Details and decided rules: [protocols/packaging.md](protocols/packaging.md).
+
+## Development
+
+From the repo root (Windows cmd; POSIX uses `.venv/bin/python`):
+
+```
+uv venv .venv --python 3.14.3
+uv pip install --python .venv\Scripts\python.exe -e .
+```
+
+- **Tests** (stdlib unittest): `.venv\Scripts\python.exe -m unittest discover -s tests -v`
+- **Rebuild** bundles + manifests + dogfood instance: `.venv\Scripts\mlstack.exe build` (or `mlstack build` with the env active)
+- **Drift gate:** `.venv\Scripts\mlstack.exe build --check`
+- **Dependency envelope: stdlib + PyYAML + Textual — nothing else.** The validator uses stdlib + PyYAML only; Textual is for the Viewer.
+- **Do not pip-install into the system Python** — it is uv-managed and PEP-668 externally managed. All installs go through `uv` into `.venv`.

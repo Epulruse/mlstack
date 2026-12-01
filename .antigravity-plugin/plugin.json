@@ -1,0 +1,18 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "mlstack",
+  "displayName": "mlstack — Experiment Tree Workflow",
+  "description": "Experiment Tree ML research workflow: an experiment lineage DAG steered by the human at Branch Decision Points, with a thin execution contract, write-time validator, and read-only TUI viewer.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Epulruse"
+  },
+  "repository": "https://github.com/Epulruse/mlstack",
+  "keywords": [
+    "machine-learning",
+    "experiments",
+    "experiment-tree",
+    "research-workflow",
+    "agent-skills"
+  ]
+}

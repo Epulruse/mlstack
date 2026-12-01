@@ -21,6 +21,13 @@ Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md). Use its terms exactly.
 
 ## Quickstart: repo environment & commands
 
+- **Fresh project? Initialize it first.** Front door:
+  `uvx --from git+https://github.com/Epulruse/mlstack mlstack init` (private repo — git
+  credentials required, e.g. `gh auth login`; local checkout:
+  `uvx --from <path-to-mlstack> mlstack init`). In-agent alternative: install the mlstack
+  plugin and run `/mlstack-init`. Init is idempotent (adopt-existing or create-new) and never
+  touches existing user code; detail in [packaging.md](packaging.md). An already-initialized
+  repo skips straight to the steps below.
 - Run **every command with cwd = repo root**. Use **repo-relative paths** everywhere. Keep
   **all state in repo files**.
 - The repo ships a `.venv`. On Windows, run helpers from repo root as:

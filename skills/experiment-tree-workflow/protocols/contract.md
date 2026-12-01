@@ -1,0 +1,357 @@
+# Execution Contract & Writing Norms
+
+The **Execution Contract** is the thin, harness-neutral convention that makes an **Experiment Node** executable: a self-contained configuration in, a declared entrypoint invoked as an isolated subprocess, structured metrics and status out. This doc codifies the contract surface (§5), the metrics & comparison writing norms (§6), and the data-ref / identity semantics (§7). It is written as direct instructions: follow them when authoring a **Frozen Config**, adapting experiment code, and writing `analysis` / **Comparison** prose.
+
+- Vocabulary authority: [`GLOSSARY.md`](../GLOSSARY.md). Use its terms exactly.
+- Sibling protocols: [`store.md`](store.md) (layout, record kinds, git anchor, validator, registry schema), [`workflow.md`](workflow.md) (loop, **Roles**, **Branch Decision Point**, gate continuation binding), [`viewer.md`](viewer.md) (rendering, markers, derived aggregates), [`packaging.md`](packaging.md) (command convention, repo environment).
+- The agent adapts experiment code to this contract. The contract mandates **no SDK, no imports, no language or framework lock-in, and no code structure**.
+
+## 1. Contract shape
+
+- Keep the contract **domain-neutral / general-purpose**. It is a pure file/CLI convention plus the reference template below. The calibration project (calibration-project, music emotion recognition) is context only — never narrow the contract to it.
+- Do not require an SDK or a runner API. A shared runner + per-node configs, or per-node scripts, are both fine; code structure is free.
+- Read records as YAML with `safe_load` semantics (see `store.md`); `metrics.json` is the single JSON exception fixed by this contract. The agent is the sole text-writer of records — no program does load→dump (`store.md`). The entrypoint only **reads** its config and **writes** `metrics.json` / artifacts.
+
+## 2. Input: the self-contained Frozen Config
+
+Write a **full, self-contained YAML config per node** — never a parent-diff. Diff is a display concern derived by comparing parent/child files (`viewer.md`). The file the entrypoint executes is the node's **Frozen Config**, fixed once the node starts running; freezing mechanics, identity, and lifecycle belong to `store.md` / `workflow.md`.
+
+### Required fields
+
+| Field | Shape / rule |
+|---|---|
+| `hypothesis` | Text — the node's **Hypothesis**: what question this experiment tests. Lives only in the Frozen Config. |
+| `parents` | Node-id list, multi-parent allowed. **Derivation Edge** provenance (influence), not configuration inheritance. DAG edges are read from here. |
+| `entrypoint` | Repo-relative path of the script invoked per §3. |
+| `seed` | The run seed; mandatory reproducibility input (§5). |
+| `data` | **Thin reference**: repo-relative `paths` + optional `hashes` map + optional `dataset` ref (below). The contract is data-agnostic. |
+| `hyperparams` | Free subtree; **must contain `seed_semantics`** (below). Otherwise project-defined; gate thresholds live here (§6). |
+| `primary_metric` | `{name, direction}`; `direction` ∈ `maximize` \| `minimize`. The single ranking axis (**Primary Metric**), declared before results and frozen. |
+
+### Optional fields
+
+| Field | Shape / rule |
+|---|---|
+| `env` | Project-defined hint (e.g. venv path). The contract mandates no interpreter or venv (§5). |
+| `uncertainty_axes` | Top-level map: metric key (exact or simple `*` glob) → **Uncertainty Axis** label (below). |
+| `data.dataset` | `<slug>-v<N>` ref to a **Dataset Version** registry record (`datasets/<slug>-v<N>.yaml`). Store/comparability metadata, **not consumed by the contract** (§7). |
+| `data.hashes` | Map of repo-relative path → sha256 hex string, pinning the content of the referenced paths (including other runs' artifacts). Same hash form as the registry's components (`store.md`). |
+
+`data` = thin `paths` + optional `hashes` + optional `dataset`. The two optional additions (`uncertainty_axes`, `data.dataset`) are additive; the required field list is unchanged.
+
+### `hyperparams.seed_semantics` — the one required key
+
+- Set `hyperparams.seed_semantics` ∈ `init` \| `subset` \| `split`. It lives inside the free `hyperparams` subtree, so the field list is unchanged.
+- **Only `init` yields independent replicates.** `subset` / `split` seeds select a data subset or split and are automatically excluded from variance samples — they yield variants, not replicates (see **Replication** in `GLOSSARY.md`).
+- Treat this as a hard, machine-decidable field, not a soft convention: a config-diff rule alone cannot catch a seed that *selects a subset*. Existence + enum are checked at write time (`store.md`). With no independent replicates a **Comparison** `claim` cannot reach `confirmed`.
+
+### `primary_metric` rules
+
+- Declare both `name` and `direction`; the declaration is frozen, so the ranking axis cannot be chosen after seeing results.
+- **No per-metric direction declarations** — only the primary carries `direction`. Every other recorded key is a **Diagnostic Metric**: it explains a result, never ranks it.
+- **Direction folding is the entrypoint's job** (it already computes the quantities): a rankable key must be monotone — emit `v_abs_bias`, not the signed zero-referenced `v_bias`. Signed zero-referenced quantities and counts (`samples`, `groups`, `n_support`) are diagnostics.
+- The primary may **not** name a diagnostic count or a `gate.*` key (blocking check, `store.md`). Never guess direction from a key suffix.
+
+### `uncertainty_axes` (optional, top-level)
+
+- Declare a map of metric key → free short lowercase **Uncertainty Axis** label. Keys may be **exact or simple `*` globs** (fnmatch); **most-specific match wins**. One `fold.*: fold` line covers dozens of flattened keys.
+- Common axes (`item` / `init` / `subset` / `fold`) are **guidance, not a closed enum** — stay domain-neutral.
+- Place it **top-level, not inside `hyperparams`**: an axis is metric metadata, not a knob.
+- The **Viewer** labels spread/interval diagnostic keys from this declaration; an undeclared spread key gets a conspicuous "axis undeclared" marker, never a suffix guess (`viewer.md`). Verdict prose must still label its axis (§8). Well-formedness only is checked at write time; a declared glob may legitimately match nothing under null→omit (`store.md`).
+
+### Example config (decided fields only; illustrative values)
+
+```yaml
+# experiments/n012-ridge-l2/config.yaml — the Frozen Config
+hypothesis: "L2 ridge on frozen features lowers strict-holdout valence RMSE vs the parent."
+parents: [n007-feature-baseline]
+entrypoint: src/run_ridge.py
+seed: 17
+data:
+  paths:
+    - data/features/train.npz
+    - data/ratings/holdout.csv
+  hashes:                        # optional content pins (path -> sha256)
+    data/ratings/holdout.csv: 3b1f2a9c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8
+  dataset: ds-strict-v2        # optional Dataset Version ref
+hyperparams:
+  seed_semantics: init           # required key: init | subset | split
+  alpha: 1.0                     # free knob
+primary_metric:
+  name: holdout.v_rmse
+  direction: minimize
+uncertainty_axes:                # optional
+  fold.*: fold
+env: .venv                       # optional project-defined hint
+```
+
+## 3. Invocation
+
+Fix only this CLI surface:
+
+```
+python <entrypoint> --config <node.yaml> --out <dir>
+```
+
+- Run with **working directory = repo root**; keep **all paths repo-relative**.
+- Use **one isolated subprocess per execution**; the agent captures stdout/stderr.
+- The entrypoint **creates the output directory if missing**.
+- The out dir is **1:1 with the node id and never reused**; every re-run is a new node. `runs/` is wholly gitignored (`store.md`).
+
+Example:
+
+```
+python src/run_ridge.py --config experiments/n012-ridge-l2/config.yaml --out runs/n012-ridge-l2
+```
+
+## 4. Output: the out directory
+
+### `metrics.json`
+
+- Write a **flat numeric namespace**: `{"metrics": {name: number}}`, with a **dot-separated hierarchy**; encode split/library in key prefixes (e.g. `holdout.v_rmse`).
+- Write it **only on success**, **atomically** (temp file + rename), so "metrics.json exists and parses" is a trustworthy success signal.
+- Validity rules:
+  - **Flat numeric keys, dot hierarchy.** Exact-equality alignment across nodes is a comparison rule (§9).
+  - **NaN / Inf forbidden — and so is `null`.** Omit non-finite values and sub-minimum-support subgroups; never write them as null. Record the reason in the node's `analysis`, and **emit support counts as diagnostic keys** (`*.n`, `*.groups`) so the Viewer's `—` is explained rather than mysterious.
+  - **Never flatten `seed=mean` aggregate rows** into a node's metrics — they are derived quantities, not samples.
+
+Example:
+
+```json
+{"metrics": {"holdout.v_rmse": 0.412, "holdout.n": 240, "gate.rmse_budget": 1}}
+```
+
+### Adapter rules
+
+- The **entrypoint adapter** flattens nested panels and long-format CSV into the flat namespace. The contract never reads CSV and never understands panels.
+- `<panel>.<segment>.<metric>` is a **recommended template, not a contract rule**; `segment` is domain-chosen (`split`, `source`, `library`). A non-MER domain may have no panels at all.
+- `metrics.json` is the authority; the node record copies it in (`store.md`). CSV and plots stay as artifacts.
+
+### `artifacts/` and logs
+
+- `artifacts/` is **optional** and free-form (checkpoints, plots). Git handling belongs to `store.md`.
+- The agent captures **stdout → `run.log`**, **stderr → `run.err.log`** (split logs).
+
+## 5. Status: done / failed
+
+- **exit 0 + valid `metrics.json` = `done`; anything else = `failed`.**
+- "Valid" does **not** require the primary key: a run whose `metrics.json` lacks the primary key is still `done`. It is excluded from ranking, shows `—` in the comparison table, and draws an **advisory** (`store.md`). Do not judge it `failed` (that poisons the `debug` kind test for its children) and do not refuse the write (that discards the record of compute already spent).
+- Distinguish **crashed-vs-invalid by logs and agent analysis**, not by contract states. Node lifecycle states belong to `store.md` / `workflow.md`.
+
+## 6. Reproducibility & environment
+
+- **Mandatory:** seed + git commit anchor + full config. Anchor mechanics (HEAD sha + dirty patch, detached-worktree reproduction) belong to `store.md`.
+- **Best-effort:** environment snapshot (Python version + `pip freeze` per run) and data hash. The node record references the snapshot via `env_snapshot` (`store.md`).
+- **No per-node venv / lockfile** — that is productization burden beyond personal-use scope.
+- The environment is **recorded, never mandated**: the contract mandates no interpreter or venv; it records the actual environment. `env` is only a project-defined hint.
+- Repo environment: see [`packaging.md`](packaging.md) — a project `.venv`; on Windows invoke `.venv\Scripts\python.exe`. This calibrates feasibility only; the contract stays interpreter-agnostic.
+
+## 7. Reference template
+
+A complete, working entrypoint template — **stdlib + PyYAML only**. Replace only the marked experiment block; keep the contract surface. It parses `--config`/`--out`, loads YAML with `safe_load` semantics (`CSafeLoader` when available), creates the out dir, runs the experiment, atomically writes `metrics.json` on success and exits 0; on failure it exits non-zero and leaves diagnostics to the logs.
+
+```python
+#!/usr/bin/env python
+"""Execution Contract reference template (stdlib + PyYAML only).
+
+Invoke from the repo root:
+    python src/run_template.py --config experiments/nNNN-slug/config.yaml --out runs/nNNN-slug
+
+Config in -> flat numeric metrics.json out. Replace ONLY the marked experiment
+block with your own code; keep the rest of the contract surface unchanged.
+"""
+import argparse
+import json
+import math
+import os
+import sys
+import tempfile
+
+import yaml
+try:
+    from yaml import CSafeLoader as _Loader   # C loader when available
+except ImportError:
+    from yaml import SafeLoader as _Loader    # both are *safe* loaders
+
+
+def load_config(path):
+    with open(path, "r", encoding="utf-8") as fh:
+        return yaml.load(fh, Loader=_Loader)  # safe_load semantics; never the full Loader
+
+
+# --- Adapter: nested panels -> flat numeric namespace -----------------------
+MIN_SUPPORT = 5  # project-defined small-support floor (calibration precedent, not a contract rule)
+
+
+def flatten_metrics(panels):
+    """Flatten nested panels / long-format results into the flat namespace.
+
+    Recommended key template: <panel>.<segment>.<metric>; `segment` is
+    domain-chosen (split / source / library). Flattening is the entrypoint
+    adapter's job — the contract never reads CSV or understands panels.
+
+      * null / non-numeric / NaN / Inf and sub-minimum-support values are
+        OMITTED, never written. Record the reason in the node's `analysis`.
+      * Support counts are emitted as diagnostics (*.n, *.groups) so the
+        Viewer's `—` gap is explained rather than mysterious.
+      * `seed=mean` aggregate rows are NEVER flattened — derived, not samples.
+    """
+    metrics = {}
+    for panel, segments in panels.items():
+        for segment, row in segments.items():
+            if segment == "seed=mean":            # derived aggregate — skip
+                continue
+            prefix = f"{panel}.{segment}"
+            for support_key in ("n", "groups"):   # support-count diagnostics
+                if row.get(support_key) is not None:
+                    metrics[f"{prefix}.{support_key}"] = row[support_key]
+            n = row.get("n")
+            for name, value in row.items():
+                if name in ("n", "groups"):
+                    continue
+                if not isinstance(value, (int, float)) or not math.isfinite(value):
+                    continue                      # null / non-finite -> omit
+                if n is not None and n < MIN_SUPPORT:
+                    continue                      # small support -> omit
+                metrics[f"{prefix}.{name}"] = value
+    return metrics
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--config", required=True)
+    ap.add_argument("--out", required=True)
+    args = ap.parse_args()
+
+    config = load_config(args.config)
+    os.makedirs(args.out, exist_ok=True)          # entrypoint creates the out dir
+
+    # ===================== EXPERIMENT CODE (PLACEHOLDER) =====================
+    # Replace this block with the real experiment. Consume `config` (seed, data
+    # paths, hyperparams) and produce a nested panel structure:
+    #     {panel: {segment: {metric: value, "n": support_count, ...}}}
+    seed = config["seed"]                          # real code MUST use the seed
+    panels = {
+        "holdout": {
+            "memo": {"v_rmse": 0.412, "n": 240, "groups": 48},
+            "panel-b": {"v_rmse": float("nan"), "n": 3},  # omitted: non-finite + small support
+        },
+    }
+    # =========================================================================
+
+    metrics = flatten_metrics(panels)
+
+    # --- Gate: threshold frozen in hyperparams; emit a 0/1 diagnostic --------
+    # Gate failure does NOT change `done`; never relax a frozen threshold.
+    # Direction folding is the entrypoint's job (monotone, rankable).
+    budget = config["hyperparams"].get("gate_rmse_budget")
+    primary = config["primary_metric"]
+    if budget is not None and primary["name"] in metrics:
+        value = metrics[primary["name"]]
+        passed = value <= budget if primary["direction"] == "minimize" else value >= budget
+        metrics["gate.rmse_budget"] = 1 if passed else 0
+
+    # --- Atomic, success-only write: temp file + rename ----------------------
+    fd, tmp = tempfile.mkstemp(dir=args.out, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"metrics": metrics}, fh, allow_nan=False)
+        os.replace(tmp, os.path.join(args.out, "metrics.json"))
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        import traceback
+        traceback.print_exc()        # diagnostics -> stderr -> run.err.log
+        sys.exit(1)                  # non-zero = failed; no metrics.json written
+```
+
+The placeholder emits `holdout.memo.v_rmse`; point `primary_metric.name` at that key and add a `gate_rmse_budget` threshold in `hyperparams` to see the gate fire. `allow_nan=False` makes any stray non-finite value raise, so a bad run exits non-zero without writing `metrics.json`.
+
+## 8. Gates
+
+Keep acceptance **Gates** in the experiment layer with **zero contract change**:
+
+- Put thresholds in the **frozen config's free `hyperparams` subtree**. The entrypoint evaluates them and emits flat numeric **`gate.<name>` = 0/1** keys as **Diagnostic Metrics** — never the primary. Put prose explanation in `analysis`.
+- **Gate failure does not change `done`** (runs complete with gates failed).
+- **Never relax a frozen threshold afterwards to keep a result.** Config freezing already enforces this discipline; no new mechanism is needed.
+- Independent `verify_*.py` re-computation stays an optional artifact under `runs/`.
+- Do not hide gates from the store: gate failure is exactly what the human's branch closures rest on.
+- **Stage-gate continuation binding lives in [`workflow.md`](workflow.md):** a failed gate mechanically blocks the branch's pre-registered continuation (further seeds, external evaluation) until the human overrides at a **Branch Decision Point**; continuing past it means a **new pre-registered gate, never a relaxed one**.
+
+## 9. Writing norms (human-enforced at the Branch Decision Point)
+
+These are **writing norms, not schema fields**. Write-time validation (`store.md`) checks the structured block only; **prose quality is enforced by the human at the Branch Decision Point** — earlier and cheaper than a validator. This covers axis-label truthfulness and the hypothesis/derivation norms below.
+
+### Node `analysis`
+
+Write the node's `analysis` as:
+1. **Conclusion against its Hypothesis** — `supported` / `refuted` / `uncertain`.
+2. **Anomalies and suspicions** — omitted keys, failed folds, leakage.
+3. **Next step.**
+
+There is exactly one `analysis` field (no separate notes); it stays mutable after execution (`store.md`).
+
+### Comparison `verdict`
+
+Write a **Comparison** `verdict` as:
+1. **Restated `question`.**
+2. **Aligned primary readings with sample size and spread.**
+3. **Comparability statement** (§10).
+4. **Recommended action.**
+
+### Hypothesis & derivation (config-authoring norms)
+
+- A child's `hypothesis` must state the **expected effect and its direction**.
+- Its `derivation` (mandatory when `parents` is non-empty, `store.md`) must say **which parent reading it builds on**.
+- Both are **prose; no structured `evidence` field** — copying values into the frozen config would create a second authority and validate transcription, not reasoning. The human can reject an unsupported hypothesis before compute is spent.
+
+### Evidence floor & Uncertainty Axes
+
+- The mandatory floor is **every sample value listed + mean + range(min–max)**.
+- `claim: confirmed` requires **delta greater than the range across independent replicates**, with **≥2 independent replicates** in the Comparison's `sample`. Only `seed_semantics: init` counts as independent (§2). **No p-values.**
+- `std` and CIs are **permitted as optional, labelled diagnostics** (`*.sd`, `*.ci95_low/high`); they are not the floor statistic. The range test is a **floor, not a ceiling** — a labelled CI may be presented alongside it and the human judges.
+- A verdict citing an interval **must label its Uncertainty Axis** (test-item sampling / training initialization / subset selection) and **must not pass a sampling CI off as seed variance**. An interval speaks only for its own axis.
+- The asymmetric-sample "beats range" display guard (n=1 vacuous range) is **Viewer-only derived rendering** — see [`viewer.md`](viewer.md); the recorded `claim` remains the authority.
+
+### Comparison structure: `sample` + `claim` only
+
+- A Comparison carries a minimal structured block: **`sample`** (the node-id list actually counted per compared node) and **`claim`** (`confirmed` / `unconfirmed`), alongside the prose verdict.
+- **Store no arithmetic.** Mean, range, delta, and primary values are **derived by the Viewer** from the sample's node records (`viewer.md`); a stored number is a second authority that can drift.
+- **Sample membership is a judgement, not a derived quantity** — the agent may exclude a divergent seed, and that exclusion must leave a trace (hence `sample` is recorded). `sample` ids must exist and belong to the compared set; `claim: confirmed` requires ≥2 independent replicates (blocking checks, `store.md`).
+- Graded evidence per decision action (`extend` may rest on `unconfirmed`; `prune`/`merge` require `confirmed` or a recorded override) is enforced in the loop (`workflow.md`). When the bar is not met, the verdict must say explicitly that the decision rests on **human judgement rather than data**.
+
+## 10. Comparability & Data Identity
+
+- **Align only exactly-equal keys.** A node missing a key shows **`—`** — never silently dropped, never substituted from another split/panel. Omitted keys (null→omit) are explained by support-count diagnostics (`*.n`, `*.groups`).
+- **Flag a Data Identity mismatch** in the table header and address it in the verdict. **Never hard-refuse**: cross-library comparison can itself be the research question. Make incomparability **conspicuous, not forbidden**.
+- **Differing primary declarations:** two nodes whose primaries are different keys may be compared, but the verdict **must not issue a single-axis "X is better"** — present them side by side and say so. Never force a common primary at comparison time (that overwrites a frozen declaration).
+- **Identity mechanism:** the **Comparable Set**'s "same data identity" means **same Dataset Version id string** (`<slug>-v<N>`), derived by **string equality** — no hash recomputation at read time. Registry layout and schema live in [`store.md`](store.md).
+- **Missing primary key:** the node stays `done`, is excluded from ranking, shows `—`, and raises an advisory (§5).
+- **Comparable Set** = nodes sharing the **same Primary Metric key + same Data Identity + `done`**. Ranking and "current best" exist only inside one; a node outside it is not worse, it is **unranked**. "Current best" is derived, never stored, and is presented at every Branch Decision Point with its Comparable Set definition (`workflow.md`). A gate-breached node can legitimately be current best (derived gate marker, `viewer.md`).
+
+## 11. Data-ref semantics & pinning
+
+This protocol sits **above** the thin `data` field, never inside it; the contract stays data-agnostic.
+
+- **`data.dataset` (optional):** a `<slug>-v<N>` ref to a **Dataset Version** registry record. `paths` remain the thin references the entrypoint reads; `dataset` is store/comparability metadata, **not consumed by the contract**.
+- **Absence is not a violation:** a node without `dataset` has no declared **Data Identity** → excluded from the Comparable Set / ranking, shown with a conspicuous **"identity undeclared"** marker (`viewer.md`). This is an **advisory**, never a write refusal. Identity lives in the Frozen Config; the node record does not copy it (derivable, single authority).
+- **Data Identity** is the machine-comparable bundle of corpus/feature content hashes + rating-file hashes + split/holdout assignments + the evaluation-protocol declaration (panel/mask structure), named by a Dataset Version id. **File identity alone is insufficient**: same files + different split = incomparable (random-row vs family-isolated splits yield fake gains). Protocol difficulty is not identity-by-hashes.
+- **Run-artifact consumption:** a node consuming another run's artifacts pins them via its config `data` path + a `data.hashes` entry. The hash lives in a committed record and so **survives the `runs/` gitignore boundary**; there is **no artifact copying into the store**. Reproducing a consuming node requires the artifact to still exist locally (personal single-machine, best-effort).
+- **Mutation / staleness:** old nodes are never rewritten; they keep their original identity. Corrected ratings or a re-audited identity create a **new registry version that `supersedes` the old** — never a rewrite. Staleness is **derived, never stored**; a re-run on corrected data is a new node. Registry mechanics live in [`store.md`](store.md). Principle: **mark, don't rewrite; staleness derived, not stored.**
+- Hashes are computed **once at registration** (best-effort for large files) and are **not re-verified per run**; the validator never re-hashes (`store.md`).
+
+## 12. Holdout / support norms (entrypoint-side `require()`)
+
+- Enforce support/roster identity **entrypoint-side via structural `require()` checks** — train/test family overlap, roster equality, cross-model ratings-support identity — and **emit the support/overlap diagnostics**.
+- Stay **domain-neutral**: calibration-project's guards are the **calibration precedent, not the rule text**. The workflow cannot mandate MER-specific rules as substrate.
+- **Support/roster is not stored as identity** — it is derivable from identity + code; storing it would create a second authority. Because identity includes holdout assignments, a violation is conspicuous at comparison time (§10).
+- The validator stays **zero-domain-knowledge**; the entrypoint-side `require()` is the primary, stronger mechanism (it checks runtime support, not just declared files). See `store.md` for the declined declared-overlap check.
