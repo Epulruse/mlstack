@@ -1,11 +1,11 @@
 ---
 name: multi-model-consult
-description: Gated multi-model advisory consultation for the Experiment Tree workflow. Invoke ONLY when (a) the user explicitly asks for multi-model perspectives/consultation, or (b) an observable stuck criterion holds - debug cap reached (4th consecutive debug node / forced BDP), >=2 consecutive hypothesis failures on a branch with no viable continuation, or Run Allowance exhausted with no viable continuation. Never always-on, never routine per node. Parallel read-only delegates, one per provider, via harness-native cross-model subagents (primary) or the bundled scripts/consult.py CLI fallback; the driving agent synthesizes. Advisory only - BDP and human Decision authority unchanged.
+description: Gated multi-model advisory consultation for the Experiment Tree workflow. Invoke ONLY when (a) the user explicitly asks for multi-model perspectives/consultation, or (b) an observable stuck criterion holds - debug cap reached (4th consecutive debug node / forced BDP), >=2 consecutive hypothesis failures on a branch with no viable continuation, or Run Allowance exhausted with no viable continuation. Never always-on, never routine per node. Parallel read-only delegates, one per configured (harness, model) pair from .mlstack/consult.json, via the bundled scripts/consult.py CLI route (primary) or harness-native subagents with per-delegate model selection; the driving agent synthesizes. Advisory only - BDP and human Decision authority unchanged.
 ---
 
 # Multi-model consult (gated, advisory)
 
-One parallel round of **read-only** perspectives from several providers' models on an
+One parallel round of **read-only** perspectives from several models on an
 experiment question; the **driving agent** integrates them. Plugin-level optional sugar —
 ships with the plugin install, **never** init-scaffolded; the workflow runs identically
 without it (substrate guarantee). Vocabulary authority: the project's `GLOSSARY.md`; loop
@@ -26,40 +26,80 @@ Invoke **ONLY** when one of these holds:
 loop. If you cannot point to the evidence for a criterion, it does not hold — continue the
 loop or ask the human. State which gate fired (and its evidence) before launching delegates.
 
-## 2. Roster discipline
+## 2. Roster — persisted config, first-use init
 
-- **One delegate per provider.** Default: each provider's **latest flagship**, resolved at
-  call time. **Never hardcode model IDs** — not here, not in briefs, not in scripts.
-- **User-named members override** the default roster. Personal roster preferences live in
-  `AGENTS.md`/`CLAUDE.md`, not in this skill.
+The roster lives in the project's **`.mlstack/consult.json`** — committed, editable,
+**no secrets** (auth rides on each CLI's existing sign-in):
+
+```json
+{
+  "version": 1,
+  "roster": [
+    {"harness": "claude", "models": ["sonnet", "opus"]},
+    {"harness": "codex", "models": ["<full-model-id>"]}
+  ],
+  "timeout_seconds": 300
+}
+```
+
+- Legal combos: **ONE harness with MULTIPLE models** (e.g. claude sonnet+opus → two
+  parallel delegates) and/or **multiple harnesses**. One delegate per (harness, model) pair.
+- **Never hardcode model IDs** — not here, not in briefs, not in scripts. The user names
+  every model; the config persists their choices.
 - A missing or unreachable member → **fail loud**: report the blocker to the human.
   **Never silently substitute** another model or provider.
 
+### First-use init (conversational, agent-driven)
+
+If `.mlstack/consult.json` is absent, `consult.py` exits 2 with
+"first-use init required (see SKILL.md)". Then:
+
+1. **Detect** available harness CLIs: `consult.py --list-adapters` (detection only, no queries).
+2. **Ask the user** which harnesses to consult, then which models per harness. The user
+   names them; you may mention known alias families (e.g. claude sonnet/opus) but never
+   pick IDs for them. Suggest the harness's list-models method where one exists
+   (claude/codex/qwen: interactive `/model` picker; agy: `agy models`).
+3. **Write the config as text** — you author it; the script never writes it. Then
+   **validate**: `consult.py --check-config` (schema + CLI availability, no queries).
+4. **Confirm** the roster with the user before the first consult run.
+
+Reconfigure later: the user asks → you edit the JSON (persisted, editable). Cost caveat:
+some models bill usage credits without consent in headless mode (e.g. claude `fable`) —
+surface that when the user names them. The config is **setup, not run state**: consult
+runs themselves persist nothing (§5).
+
 ## 3. Transport routes
 
-**Primary — prompt-only, harness-native cross-model delegation.** If the harness can run
-other providers' models as subagents, launch one **read-only** delegate per roster member
-**in parallel** through that machinery (Qwen Code: Agent tool with `codex` / `claude-code`
-subagent types; Claude Code: model-specific subagents where configured; elsewhere: the
-harness's subagent tools). Give every delegate the same brief (§4) plus the read-only
-instruction. Do not edit the checkout while delegates review it. Verify each result against
-the evidence as it arrives instead of idling.
+**HARD RULE: never modify a called harness's configuration** (`~/.claude` settings,
+`~/.codex/config.toml`, `~/.qwen/settings.json`, …). Model selection is **per-invocation
+flags only** — the script encodes the same rule.
 
-**Fallback — bundled stdlib helper** (harnesses without cross-model subagents). Invoke
-`scripts/consult.py` next to this SKILL.md **by absolute path**:
+**Primary — bundled `scripts/consult.py` CLI route (configured roster).** The only pure
+per-invocation path from Qwen Code (its native delegates carry no model selection —
+research-verified). Invoke the script next to this SKILL.md **by absolute path**:
 
 ```
-python <this-skill-dir>/scripts/consult.py --brief <brief-file> [--models auto|claude,codex,gemini,qwen] [--timeout 300] [--cwd <repo-root>]
+python <this-skill-dir>/scripts/consult.py --brief <brief-file> [--config PATH] [--timeout 300] [--cwd <repo-root>]
 ```
 
-- Runs the detected model CLIs as parallel subprocesses with per-model timeouts:
-  `claude -p` (read-only toolset), `codex exec` (read-only sandbox), `gemini -p` / `qwen`
-  (plan approval mode). Auth rides on each CLI's existing sign-in — **no API keys**.
-- **Writes nothing.** Prints a markdown report: per-member `ok|timeout|error|unavailable`
-  status + response, ending in a `## Synthesis (driving agent fills)` placeholder.
-  Exit 0 only if **every** requested member answered; non-zero otherwise.
+- One parallel subprocess per (harness, model) pair, each with its own model flag:
+  `claude -p --model <m> --output-format json` (read-only toolset; **asserts the response's
+  modelUsage/model matches** — silent substitution fails loud), `codex exec -m <m>`
+  (read-only sandbox), `qwen -m <m>` (plan approval mode), `gemini -m <m>` / `agy --model <slug>`
+  (unverified locally — fail loud on drift). Prompt via stdin; auth rides on existing sign-ins.
+- **Writes nothing.** Prints a markdown report: per-delegate
+  `## <harness>:<model> (status: ok|timeout|error|unavailable)` + response, ending in a
+  `## Synthesis (driving agent fills)` placeholder. Exit 0 only if **every** delegate
+  answered; non-zero otherwise. Missing/invalid config → exit 2, first-use init (§2).
 - Write the brief to a scratch file **outside the store** (e.g. the OS temp dir), pass its
   path, delete it afterwards. The consult itself persists no state.
+
+**Alternative — harness-native cross-model subagents**, ONLY when the harness supports
+**per-delegate model selection matching the configured roster** (e.g. Claude Code's Agent
+tool `model` parameter — aliases only). Qwen Code's native `codex`/`claude-code` delegates
+do **not** honor a per-model roster → use `consult.py` there. Give every delegate the same
+brief (§4) plus the read-only instruction, launch **in parallel**, and do not edit the
+checkout while delegates review it. Verify each result against the evidence as it arrives.
 
 If neither route can reach a roster member: report the blocker; do not substitute.
 
@@ -107,4 +147,4 @@ repo-relative to the project store.
   human still picks action + targets and grants allowance. **Decision authority unchanged.**
 - **Zero persistence, no new record kinds.** Adopted conclusions are cited into node
   `analysis` / Decision `evidence` prose as usual, with attribution (e.g. "per multi-model
-  consult, <provider> perspective").
+  consult, claude:sonnet perspective").
