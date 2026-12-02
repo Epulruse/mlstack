@@ -10,7 +10,10 @@ Outputs (generated — never hand-edit):
   (a) skills/experiment-tree-workflow/ — self-contained plugin skill bundle:
       SKILL.md + protocols/ + scripts/ copied verbatim from templates (Codex
       drops symlinks on install; the bundle references nothing outside itself).
-  (b) skills/mlstack-init/SKILL.md.
+  (b) skills/mlstack-init/SKILL.md and skills/multi-model-consult/ — skill
+      templates come in two forms: flat templates/skills/<name>.SKILL.md, or
+      directory-form templates/skills/<name>/ (SKILL.md + scripts/ ...),
+      copied verbatim as a self-contained bundle.
   (c) Root dogfood instance: protocols/, scripts/{validate,viewer,viewer_i18n}.py,
       AGENTS.md, CLAUDE.md, GLOSSARY.md (from templates/seed), and the two thin
       project skill copies (.agents/skills/... and .claude/skills/..., from
@@ -51,7 +54,7 @@ KEYWORDS = [
 AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 
-SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init")
+SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult")
 ROOT_SCRIPTS = ("validate.py", "viewer.py", "viewer_i18n.py")
 SEED_ROOT_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
 PROJECT_SKILL_COPIES = (
@@ -103,6 +106,9 @@ def _tree_bytes(src_dir: Path) -> dict[str, bytes]:
         f.relative_to(src_dir).as_posix(): f.read_bytes()
         for f in sorted(src_dir.rglob("*"))
         if f.is_file()
+        # Bytecode caches are local artifacts, never bundle content.
+        and "__pycache__" not in f.parts
+        and f.suffix != ".pyc"
     }
 
 
@@ -111,11 +117,22 @@ def plan(root: Path) -> dict[str, bytes]:
     templates = root / "src" / "mlstack" / "templates"
     out: dict[str, bytes] = {}
 
-    # (a) + (b) plugin skill bundles.
+    # (a) + (b) plugin skill bundles. Two template forms per skill:
+    # flat templates/skills/<name>.SKILL.md, or directory-form
+    # templates/skills/<name>/ copied verbatim (self-contained bundle).
     for skill in SKILL_DIRS:
-        out[f"skills/{skill}/SKILL.md"] = (
-            templates / "skills" / f"{skill}.SKILL.md"
-        ).read_bytes()
+        flat = templates / "skills" / f"{skill}.SKILL.md"
+        bundle = templates / "skills" / skill
+        if flat.is_file():
+            out[f"skills/{skill}/SKILL.md"] = flat.read_bytes()
+        elif (bundle / "SKILL.md").is_file():
+            for rel, data in _tree_bytes(bundle).items():
+                out[f"skills/{skill}/{rel}"] = data
+        else:
+            raise FileNotFoundError(
+                f"no skill template for {skill!r} "
+                f"(expected {flat} or {bundle / 'SKILL.md'})"
+            )
     for sub in ("protocols", "scripts"):
         for rel, data in _tree_bytes(templates / sub).items():
             out[f"skills/experiment-tree-workflow/{sub}/{rel}"] = data

@@ -174,6 +174,10 @@ read-only evidence lens; see [viewer.md](viewer.md)).
 - **Graded evidence** (the Comparisons' `claim`s).
 - **Fingerprint collisions**.
 - **Advisory Findings** surfaced since the last BDP.
+- **Consult perspectives**, if a gated `multi-model-consult` ran before or at this BDP (explicit
+  human request or an observable stuck criterion — see Failure kinds & the debug cap): the
+  driving agent's integrated perspectives, agreements/disagreements, and recommended actions.
+  **Advisory only** — the human still picks action + targets and grants allowance.
 
 **Graded evidence per action** (the evidence bar, not a prohibition):
 
@@ -305,6 +309,16 @@ Two failure kinds, handled differently:
 Writing a **4th consecutive debug node in a failure lineage with no intervening Decision is a
 blocking Finding** — return to a BDP. A **new Decision** after the forced BDP re-authorizes and
 **restarts the count**. The cap is blocking so you cannot grind past an unbounded debug chain.
+
+**Gated escalation — `multi-model-consult` (optional Packaging).** When a stuck criterion is
+observable — the **debug cap** forces a BDP, **≥2 consecutive hypothesis failures** leave no
+viable continuation, or **allowance is exhausted with no viable continuation** — or the human
+explicitly asks, you MAY invoke the plugin-level `multi-model-consult` skill for parallel
+advisory perspectives before or at the BDP. It **never auto-runs** and is **never routine per
+node**; its delegates are **read-only**. The perspectives are advisory input to the **Branch
+Decision Point** — they never replace it, and the human's **Decision** authority is unchanged.
+The skill is optional sugar; the loop runs identically without it. Inventory + transport:
+[packaging.md](packaging.md).
 
 ## Stop triggers & branch death
 

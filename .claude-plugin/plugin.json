@@ -8,6 +8,7 @@
   "repository": "https://github.com/Epulruse/mlstack",
   "skills": [
     "./skills/experiment-tree-workflow",
-    "./skills/mlstack-init"
+    "./skills/mlstack-init",
+    "./skills/multi-model-consult"
   ]
 }

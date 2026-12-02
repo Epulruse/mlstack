@@ -61,8 +61,10 @@ VERSIONED_MANIFESTS = (
     "gemini-extension.json",
     ".antigravity-plugin/plugin.json",
 )
+CONSULT_BUNDLE_FILES = ("SKILL.md", "scripts/consult.py")
 EXPECTED_OUTPUTS = (
     ["skills/experiment-tree-workflow/SKILL.md", "skills/mlstack-init/SKILL.md"]
+    + [f"skills/multi-model-consult/{n}" for n in CONSULT_BUNDLE_FILES]
     + [f"skills/experiment-tree-workflow/protocols/{n}" for n in PROTOCOL_DOCS]
     + [f"skills/experiment-tree-workflow/scripts/{n}" for n in HELPER_SCRIPTS]
     + [f"protocols/{n}" for n in PROTOCOL_DOCS]
@@ -117,6 +119,19 @@ class BuildTests(unittest.TestCase):
             extra.unlink()
         self.assertEqual(build.run(["--check"]), 0)
 
+    def test_check_detects_drift_in_consult_bundle(self):
+        target = ROOT / "skills" / "multi-model-consult" / "scripts" / "consult.py"
+        original = target.read_bytes()
+        extra = ROOT / "skills" / "multi-model-consult" / "scripts" / "_drift.py"
+        try:
+            target.write_bytes(original + b"\n# drift\n")
+            extra.write_text("drift\n", encoding="utf-8")
+            self.assertEqual(build.run(["--check"]), 1)
+        finally:
+            target.write_bytes(original)
+            extra.unlink()
+        self.assertEqual(build.run(["--check"]), 0)
+
     def test_manifest_versions_match_pyproject(self):
         pyproject = ROOT / "pyproject.toml"
         if pyproject.is_file():
@@ -152,6 +167,24 @@ class BuildTests(unittest.TestCase):
             (ROOT / "skills" / "mlstack-init" / "SKILL.md").read_bytes(),
             (templates / "skills" / "mlstack-init.SKILL.md").read_bytes(),
         )
+
+    def test_directory_form_bundle_copied_verbatim(self):
+        # multi-model-consult: templates/skills/<name>/ -> skills/<name>/,
+        # every file byte-identical, no extras, nothing missing.
+        src = ROOT / "src" / "mlstack" / "templates" / "skills" / "multi-model-consult"
+        dest = ROOT / "skills" / "multi-model-consult"
+        src_files = {
+            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()
+        }
+        dest_files = {
+            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file()
+        }
+        self.assertEqual(src_files, dest_files)
+        self.assertEqual(src_files, set(CONSULT_BUNDLE_FILES))
+        for rel in sorted(src_files):
+            self.assertEqual(
+                (dest / rel).read_bytes(), (src / rel).read_bytes(), rel
+            )
 
     def test_root_instance_matches_templates(self):
         templates = ROOT / "src" / "mlstack" / "templates"
@@ -216,7 +249,13 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(plugin["name"], "mlstack")
         self.assertEqual(
             plugin["skills"],
-            ["./skills/experiment-tree-workflow", "./skills/mlstack-init"],
+            [f"./skills/{name}" for name in build.SKILL_DIRS],
+        )
+        # Explicit array must cover all three shipped bundles.
+        self.assertEqual(
+            plugin["skills"],
+            ["./skills/experiment-tree-workflow", "./skills/mlstack-init",
+             "./skills/multi-model-consult"],
         )
         marketplace = json.loads(
             (ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
@@ -237,6 +276,7 @@ class BuildTests(unittest.TestCase):
         cases = (
             (ROOT / "skills" / "experiment-tree-workflow" / "SKILL.md", "experiment-tree-workflow"),
             (ROOT / "skills" / "mlstack-init" / "SKILL.md", "mlstack-init"),
+            (ROOT / "skills" / "multi-model-consult" / "SKILL.md", "multi-model-consult"),
             (ROOT / ".agents" / "skills" / "experiment-tree-workflow" / "SKILL.md", "experiment-tree-workflow"),
         )
         for path, name in cases:
@@ -246,6 +286,24 @@ class BuildTests(unittest.TestCase):
             self.assertIsInstance(frontmatter["description"], str)
             self.assertTrue(frontmatter["description"].strip())
             self.assertLessEqual(len(frontmatter["description"]), 1024)
+
+    def test_consult_gating_encoded_in_description_and_body(self):
+        path = ROOT / "skills" / "multi-model-consult" / "SKILL.md"
+        description = _frontmatter(path)["description"]
+        # Both gates must be visible to the harness at trigger time.
+        self.assertIn("ONLY", description)
+        self.assertIn("explicitly asks", description)
+        self.assertIn("stuck", description)
+        self.assertIn("debug cap", description)
+        self.assertIn("hypothesis failures", description)
+        self.assertIn("Allowance exhausted", description)
+        self.assertIn("Never always-on", description)
+        body = path.read_text(encoding="utf-8")
+        self.assertIn("Never** default/always-on", body)
+        self.assertIn("Never silently substitute", body)
+        self.assertIn("## Synthesis (driving agent fills)",
+                      (ROOT / "skills" / "multi-model-consult" / "scripts"
+                       / "consult.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
