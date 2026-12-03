@@ -6,8 +6,8 @@ description: Experiment methodology for the Experiment Tree workflow - gap-findi
 # Experiment Methodology
 
 The value of an experiment cycle is decided by two things: picking the right **gap** at
-proposal time, and subtracting the **artifact** before reading any number. Everything else
-is mechanical.
+proposal time, and accounting for the **artifact** before reading any number. Everything
+else is mechanical.
 
 This skill is generic. The project's effect-size history, evaluation dimensions, deployment
 thresholds, and unit hierarchy live in the project-local `PROJECT.md`; read it at session
@@ -120,8 +120,8 @@ wording:
 3. **The new representation brings a transferable increment**: out-of-group evaluation on
    independent units.
 
-Write "the readout improved" as "the readout improved". "The representation gained
-information" requires question-1 evidence.
+With only question-2 evidence, the claim must be worded "the readout improved" — not "the
+representation gained information"; the latter requires question-1 evidence.
 
 **Completion criteria**: every claim has all four — dimension, comparison-form result,
 control increment, isolation level.

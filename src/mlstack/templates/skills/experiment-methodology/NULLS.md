@@ -35,7 +35,8 @@ The entries below are starters, not an exhaustive catalog.
 aggregate.
 
 **null** A perfectly calibrated predictor has bias = 0; the remaining centered error is the
-current discrimination ability.
+non-bias component (spread and shape). Discrimination is read separately from rank
+correlation — centered error alone does not measure it.
 
 **comparison form** Difference, decomposed on MSE; report converted back to RMSE. Report
 rank correlation alongside.
@@ -71,8 +72,8 @@ not all nonlinear methods, not the Bayes ceiling.
 **null** Split-half rater reliability stratified by time or difficulty scale; √R is the
 attainable correlation ceiling.
 
-**comparison form** Bound. Only the remainder after subtracting the attainable ceiling is
-the model's share.
+**comparison form** Ratio. The model's share is the attenuation-corrected ρ_obs/√R —
+account for the reliability ceiling by division, not subtraction.
 
 **assumptions** Split halves are exchangeable; the reliability estimate and the model
 evaluation share the same granularity.

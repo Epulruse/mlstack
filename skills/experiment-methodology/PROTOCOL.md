@@ -81,7 +81,7 @@ method; everything else is aligned item by item.
 Ranking waits for the interval to speak. Compute the half-width first, then decide whether a
 ranking claim is allowed.
 
-Assumption grid: logs per unit, disagreement rate, ICC. The grid must cover the realistic
+Assumption grid: pairs per unit, disagreement rate, ICC. The grid must cover the realistic
 range; reporting only the favorable cell is post-hoc selection.
 
 When the interval crosses zero, report direction only. Small-sample results serve as
