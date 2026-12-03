@@ -70,6 +70,7 @@ EXPECTED_OUTPUTS = (
     + [f"skills/experiment-tree-workflow/protocols/{n}" for n in PROTOCOL_DOCS]
     + [f"skills/experiment-tree-workflow/scripts/{n}" for n in HELPER_SCRIPTS]
     + [f"protocols/{n}" for n in PROTOCOL_DOCS]
+    + [f"protocols/methodology/{n}" for n in METHODOLOGY_BUNDLE_FILES]
     + [f"scripts/{n}" for n in HELPER_SCRIPTS]
     + ["AGENTS.md", "CLAUDE.md", "GLOSSARY.md"]
     + [
@@ -147,6 +148,25 @@ class BuildTests(unittest.TestCase):
             extra.unlink()
         self.assertEqual(build.run(["--check"]), 0)
 
+    def test_check_detects_drift_in_root_methodology(self):
+        target = ROOT / "protocols" / "methodology" / "NULLS.md"
+        original = target.read_bytes()
+        try:
+            target.write_bytes(original + b"\n<!-- drift -->\n")
+            self.assertEqual(build.run(["--check"]), 1)
+        finally:
+            target.write_bytes(original)
+        self.assertEqual(build.run(["--check"]), 0)
+
+    def test_check_detects_unexpected_file_in_root_methodology(self):
+        extra = ROOT / "protocols" / "methodology" / "_drift.md"
+        try:
+            extra.write_text("drift\n", encoding="utf-8")
+            self.assertEqual(build.run(["--check"]), 1)
+        finally:
+            extra.unlink()
+        self.assertEqual(build.run(["--check"]), 0)
+
     def test_manifest_versions_match_pyproject(self):
         pyproject = ROOT / "pyproject.toml"
         if pyproject.is_file():
@@ -207,6 +227,25 @@ class BuildTests(unittest.TestCase):
         # every file byte-identical, no extras, nothing missing.
         src = ROOT / "src" / "mlstack" / "templates" / "skills" / "experiment-methodology"
         dest = ROOT / "skills" / "experiment-methodology"
+        src_files = {
+            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()
+        }
+        dest_files = {
+            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file()
+        }
+        self.assertEqual(src_files, dest_files)
+        self.assertEqual(src_files, set(METHODOLOGY_BUNDLE_FILES))
+        for rel in sorted(src_files):
+            self.assertEqual(
+                (dest / rel).read_bytes(), (src / rel).read_bytes(), rel
+            )
+
+    def test_root_methodology_matches_templates(self):
+        # protocols/methodology/ — the project-local copy init scaffolds —
+        # is regenerated verbatim from the same canonical skill templates as
+        # the plugin bundle; no extras, nothing missing.
+        src = ROOT / "src" / "mlstack" / "templates" / "skills" / "experiment-methodology"
+        dest = ROOT / "protocols" / "methodology"
         src_files = {
             f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()
         }

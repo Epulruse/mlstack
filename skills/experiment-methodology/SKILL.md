@@ -187,6 +187,13 @@ experiment cycle** — it is not gated like `multi-model-consult`. It makes **ze
 store-schema changes**: everything below lands in existing prose fields, the free
 `hyperparams` subtree, and frozen **Gates**.
 
+**Project-local references.** `mlstack init` scaffolds this bundle's four files into the
+project's **`protocols/methodology/`** — the working copy is project-local, searchable,
+and drivable offline (no plugin install needed). The plugin bundle
+(`skills/experiment-methodology/`) is the distribution source; init copies it
+project-local. The relative reference links (`PRIORS.md`, `NULLS.md`, `PROTOCOL.md`)
+resolve alongside this file in either location.
+
 ### Phases ↔ Roles
 
 The phases are work content for the workflow's four **Roles** — outsourceable units of work
@@ -242,7 +249,9 @@ outsourced — and the human's **Decision** authority is unchanged.
   pre-registered gate, never a relaxed one. The skill's "never re-label isolation, never
   upgrade post-hoc" rules ride on the same freeze.
 
-Bundled references: `PRIORS.md` (structural axes, gap determination, channels and matched
+References: `PRIORS.md` (structural axes, gap determination, channels and matched
 controls), `NULLS.md` (artifact catalog and comparison forms), `PROTOCOL.md` (estimand,
-preregistration template, hygiene, report formats, branch continuation). Project-local:
+preregistration template, hygiene, report formats, branch continuation). They sit
+alongside this file — project-local at `protocols/methodology/` after init (the plugin
+bundle is the distribution source; init copies it project-local). Project facts:
 `PROJECT.md`.

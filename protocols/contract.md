@@ -287,7 +287,7 @@ Keep acceptance **Gates** in the experiment layer with **zero contract change**:
 - Independent `verify_*.py` re-computation stays an optional artifact under `runs/`.
 - Do not hide gates from the store: gate failure is exactly what the human's branch closures rest on.
 - **Stage-gate continuation binding lives in [`workflow.md`](workflow.md):** a failed gate mechanically blocks the branch's pre-registered continuation (further seeds, external evaluation) until the human overrides at a **Branch Decision Point**; continuing past it means a **new pre-registered gate, never a relaxed one**.
-- **Name the unlock gates explicitly:** the pre-registration states, **per continuation, exactly which gate(s) unlock it**, so a mixed outcome ("shape passed but protection failed") is unambiguous. The mechanical block rule is unchanged — **any** failed gate blocks until human override at a BDP. Protection gates are pre-registered **with a direction**; where the control itself may violate an absolute threshold, state the gate **relative to the control** (recipe below; methodology-side guidance: `experiment-methodology`, when installed).
+- **Name the unlock gates explicitly:** the pre-registration states, **per continuation, exactly which gate(s) unlock it**, so a mixed outcome ("shape passed but protection failed") is unambiguous. The mechanical block rule is unchanged — **any** failed gate blocks until human override at a BDP. Protection gates are pre-registered **with a direction**; where the control itself may violate an absolute threshold, state the gate **relative to the control** (recipe below; methodology-side guidance: `protocols/methodology/PROTOCOL.md`).
 
 ### Relative gates (control-relative thresholds)
 
@@ -343,9 +343,9 @@ Write a **Comparison** `verdict` as:
 - Its `derivation` (mandatory when `parents` is non-empty, `store.md`) must say **which parent reading it builds on**.
 - Both are **prose; no structured `evidence` field** — copying values into the frozen config would create a second authority and validate transcription, not reasoning. The human can reject an unsupported hypothesis before compute is spent.
 
-### Methodology preregistration & attribution (plugin-level, when available)
+### Methodology preregistration & attribution (project-local `protocols/methodology/`)
 
-When the `experiment-methodology` skill is installed, the hypothesis/derivation prose carries the **preregistration** per the skill's `PROTOCOL.md` template — **Estimand**, **Isolation Level** + listed co-changes, dimensions + **Protection Surfaces**, and the **Comparison Form** per main readout — frozen before any result is seen; verdict prose follows its Phase 5 attribution format (dimension + comparison-form result + control increment + isolation level; protection surfaces reported). This is **prose discipline only: no new schema fields, and the validator checklist is unchanged**. Without the skill, the norms in this section stand alone (substrate guarantee).
+With the project-local methodology references (`protocols/methodology/`, scaffolded by init from the `experiment-methodology` bundle), the hypothesis/derivation prose carries the **preregistration** per `protocols/methodology/PROTOCOL.md` — **Estimand**, **Isolation Level** + listed co-changes, dimensions + **Protection Surfaces**, and the **Comparison Form** per main readout — frozen before any result is seen; verdict prose follows its Phase 5 attribution format (dimension + comparison-form result + control increment + isolation level; protection surfaces reported). This is **prose discipline only: no new schema fields, and the validator checklist is unchanged**. Without the references, the norms in this section stand alone (substrate guarantee).
 
 ### Evidence floor & Uncertainty Axes
 

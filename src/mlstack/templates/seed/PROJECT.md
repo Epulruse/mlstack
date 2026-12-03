@@ -2,9 +2,9 @@
 
 Project-local facts for this experiment space. Read this file at **orient**
 (session start / resume) alongside the store scan. It holds only facts specific
-to this project; the generic methodology lives in the **experiment-methodology**
-skill (`PRIORS.md`, `NULLS.md`, `PROTOCOL.md`). The append-only knowledge ledger
-stays in `conclusions.md` — do not record conclusions here.
+to this project; the generic methodology lives in [`protocols/methodology/`](protocols/methodology/)
+(`SKILL.md`, `PRIORS.md`, `NULLS.md`, `PROTOCOL.md`, scaffolded by init). The append-only
+knowledge ledger stays in `conclusions.md` — do not record conclusions here.
 
 This is an empty template. Fill each section as the project establishes facts;
 leave a section empty until there is something to record. Every entry should

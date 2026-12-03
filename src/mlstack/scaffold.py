@@ -8,6 +8,10 @@ Deploys the canonical templates (package data, resolved via
   gitignored),
 * seed files (``AGENTS.md``, ``CLAUDE.md``, ``GLOSSARY.md``, ``PROJECT.md``),
 * ``protocols/`` and ``scripts/`` documents,
+* the governing methodology references under ``protocols/methodology/``
+  (project-local copy of the ``experiment-methodology`` skill bundle —
+  searchable and drivable offline; the plugin bundle is the distribution
+  source),
 * thin project skill copies under ``.agents/skills/`` and ``.claude/skills/``.
 
 Merge rules (never rewrite unrelated user content):
@@ -389,6 +393,18 @@ def init(target: Path | str, *, force: bool = False,
                 continue
             _copy_bytes(entry.read_bytes(), target / subdir / entry.name,
                         f"{subdir}/{entry.name}", force, report)
+
+    # Methodology references: project-local copy of the governing
+    # experiment-methodology bundle (same canonical templates as the plugin
+    # bundle, which stays the distribution source). Plain project files under
+    # protocols/methodology/ — searchable and drivable offline.
+    methodology_src = tpl / "skills" / "experiment-methodology"
+    for entry in sorted(methodology_src.iterdir(), key=lambda e: e.name):
+        if not entry.is_file() or entry.name.startswith("."):
+            continue
+        _copy_bytes(entry.read_bytes(),
+                    target / "protocols" / "methodology" / entry.name,
+                    f"protocols/methodology/{entry.name}", force, report)
 
     # Thin project skill copies (harness-native project skills).
     skill_src = seed / "SKILL.project.md"

@@ -23,6 +23,7 @@ PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md",
                  "packaging.md")
 SCRIPT_FILES = ("validate.py", "viewer.py", "viewer_i18n.py")
 SEED_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md", "PROJECT.md")
+METHODOLOGY_FILES = ("SKILL.md", "PRIORS.md", "NULLS.md", "PROTOCOL.md")
 
 
 def snapshot(root: Path) -> dict[str, bytes]:
@@ -122,6 +123,54 @@ class ScaffoldTest(unittest.TestCase):
         self.assertIn("PROJECT.md", report.skipped)
         self.assertNotIn("PROJECT.md", report.created)
         self.assertNotIn("PROJECT.md", report.preserved)
+
+    # -- methodology references (protocols/methodology/) ---------------------
+
+    def methodology_src(self):
+        return scaffold.templates_root() / "skills" / "experiment-methodology"
+
+    def test_methodology_scaffolded_in_empty_dir(self):
+        report = self.init()
+        for name in METHODOLOGY_FILES:
+            deployed = self.target / "protocols" / "methodology" / name
+            self.assertTrue(deployed.is_file(), name)
+            # Byte-identical to the canonical skill-bundle templates.
+            self.assertEqual(deployed.read_bytes(),
+                             (self.methodology_src() / name).read_bytes(), name)
+            self.assertIn(f"protocols/methodology/{name}", report.created)
+
+    def test_methodology_preserved_when_differing(self):
+        dest = self.target / "protocols" / "methodology"
+        dest.mkdir(parents=True)
+        user_priors = "# PRIORS.md\n\nProject-specific structural priors.\n"
+        (dest / "PRIORS.md").write_text(user_priors, encoding="utf-8")
+        report = self.init()
+        self.assertIn("protocols/methodology/PRIORS.md", report.preserved)
+        self.assertEqual((dest / "PRIORS.md").read_text(encoding="utf-8"),
+                         user_priors)
+        # The other references are still scaffolded around the user's file.
+        for name in ("SKILL.md", "NULLS.md", "PROTOCOL.md"):
+            self.assertIn(f"protocols/methodology/{name}", report.created)
+
+    def test_methodology_idempotent_second_run(self):
+        self.init()
+        before = snapshot(self.target)
+        report = self.init()
+        self.assertEqual(snapshot(self.target), before)
+        for name in METHODOLOGY_FILES:
+            label = f"protocols/methodology/{name}"
+            self.assertIn(label, report.skipped)
+            self.assertNotIn(label, report.created)
+            self.assertNotIn(label, report.preserved)
+
+    def test_methodology_force_overwrites(self):
+        dest = self.target / "protocols" / "methodology"
+        dest.mkdir(parents=True)
+        (dest / "NULLS.md").write_text("user edits\n", encoding="utf-8")
+        report = self.init(force=True)
+        self.assertIn("protocols/methodology/NULLS.md", report.overwritten)
+        self.assertEqual((dest / "NULLS.md").read_bytes(),
+                         (self.methodology_src() / "NULLS.md").read_bytes())
 
     # -- adopt-existing-repo ------------------------------------------------
 

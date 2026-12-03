@@ -141,12 +141,15 @@ value (blocking validator check). Canonical `config_hash`/`fingerprint` formulas
 Sequence: **orient → propose → BDP (decide + commit) → execute → record → analyze →
 continue-or-return**.
 
-**Governing methodology — `experiment-methodology` (plugin-level, optional).** When the skill
-is installed, its Phases 0–6 govern **every experiment cycle** — it is **not gated** like
+**Governing methodology — `experiment-methodology` (project-local references).** Its
+references live in **`protocols/methodology/`** (`SKILL.md`, `PRIORS.md`, `NULLS.md`,
+`PROTOCOL.md`), scaffolded there by init; the plugin bundle is the distribution source.
+Its Phases 0–6 govern **every experiment cycle** — it is **not gated** like
 `multi-model-consult`. Phase→role mapping: 0–3 **proposer**, 4 **executor**, 5 **analyst**,
-6 **recorder**; the step pointers below bind each phase into the loop. Without the skill the
-loop still runs on the [contract.md](contract.md) writing norms (substrate guarantee); with
-it, its discipline governs. Inventory: [packaging.md](packaging.md).
+6 **recorder**; the step pointers below bind each phase into the loop. The references are
+plain project files — searchable and drivable offline, no plugin install needed (substrate
+guarantee). Without them the loop still runs on the [contract.md](contract.md) writing
+norms. Inventory: [packaging.md](packaging.md).
 
 ### 1. Orient (session start / resume)
 
@@ -157,7 +160,8 @@ This is how an interrupted session resumes.
 2. Read `decisions/` → take the **latest Decision**. Read the root **`PROJECT.md`** if
    present → the project facts (effect-size history with expiry, dimensions and protection
    surfaces, unit hierarchy, deployment thresholds, tested priors). They are project-local
-   facts, never general laws; the methodology's general references live in its bundle.
+   facts, never general laws; the methodology's general references live project-local in
+   `protocols/methodology/`.
 3. **Derive** remaining **Run Allowance** + **current best** + its **Comparable Set**. These
    are derived, never stored.
 4. Present them, then **continue within allowance** or **return to a BDP**.
@@ -170,13 +174,14 @@ If no Decision exists yet, there is nothing to resume — proceed to **Propose**
 - Draft candidate child nodes as `planned`: a config draft + hypothesis/derivation per the
   [contract.md](contract.md) writing norms (a child's `hypothesis` states the expected effect
   and its direction; its `derivation` says which parent reading it builds on).
-- **Follow `experiment-methodology` Phases 0–3** (when installed — governing, every cycle):
-  - **Phase 0 — gap & dimensions:** read the skill's `PRIORS.md`; write the task's structural
-    facts along its seven axes, each as a prior marked satisfied / partial / gap. Propose
-    candidates **only on named gaps**. Derive and write down the task's dimension set
-    (dimensions never substitute for one another) and declare its **Protection Surfaces** —
-    the dimensions the candidate is most likely to damage. Budget against `PROJECT.md`'s
-    effect-size history, respecting its expiry.
+- **Follow `experiment-methodology` Phases 0–3** (project-local `protocols/methodology/` —
+  governing, every cycle):
+  - **Phase 0 — gap & dimensions:** read `protocols/methodology/PRIORS.md`; write the
+    task's structural facts along its seven axes, each as a prior marked satisfied /
+    partial / gap. Propose candidates **only on named gaps**. Derive and write down the
+    task's dimension set (dimensions never substitute for one another) and declare its
+    **Protection Surfaces** — the dimensions the candidate is most likely to damage.
+    Budget against `PROJECT.md`'s effect-size history, respecting its expiry.
   - **Phase 1 — comparison forms:** every main readout declares a **Null** (what an ideal or
     no-effect model reads under the same caliber), a **Comparison Form** (difference / ratio /
     bound / position / increment), a direction, and uncertainty clustered at the estimand's
@@ -186,11 +191,12 @@ If no Decision exists yet, there is nothing to resume — proceed to **Propose**
     Level** is declared **before running** — strict / partial / exploratory. Partial isolation
     lists its co-changes. The level bounds the claim, never whether the run may happen, and is
     **never upgraded after seeing results** — an upgrade is a new preregistration.
-  - **Phase 3 — preregistration:** fill the skill's `PROTOCOL.md` template and freeze it
-    **before any result is seen**: **Estimand** (target population, unit, effect, conditioning)
-    and its caliber (existence vs deployment), main readouts + comparison forms, dimensions +
-    protection surfaces, unit isolation, power, support matching, gate priority, stopping
-    conditions. Clustering must not sit below the target unit.
+  - **Phase 3 — preregistration:** fill the `protocols/methodology/PROTOCOL.md` template
+    and freeze it **before any result is seen**: **Estimand** (target population, unit,
+    effect, conditioning) and its caliber (existence vs deployment), main readouts +
+    comparison forms, dimensions + protection surfaces, unit isolation, power, support
+    matching, gate priority, stopping conditions. Clustering must not sit below the
+    target unit.
   - **Zero schema change:** all of the above lives in the **hypothesis/derivation prose + free
     `hyperparams` + frozen Gates** — no new config fields, validator unchanged
     ([contract.md](contract.md)).
@@ -280,9 +286,9 @@ Per approved node + pre-registered continuations **within allowance**:
 4. Set status: **exit 0 + valid `metrics.json` = `done`; anything else = `failed`**. **Gate
    failure does not change `done`.**
 
-**Phase 4 hygiene (`experiment-methodology`, when installed):** run the **zero-training
-diagnostics to completion before spending training budget**, and follow the skill's
-`PROTOCOL.md` numerical hygiene.
+**Phase 4 hygiene (`experiment-methodology`, `protocols/methodology/`):** run the
+**zero-training diagnostics to completion before spending training budget**, and follow
+`protocols/methodology/PROTOCOL.md` numerical hygiene.
 
 **Reproduction:** `git worktree add --detach <temp dir> <sha>` then `git apply patch.diff`.
 **Never in-place `git checkout`** under a running experiment.
@@ -310,11 +316,12 @@ the entrypoint for the new node.
    (environment per [packaging.md](packaging.md); `python scripts/validate.py` when the repo
    env is active). The validator is read-only; it reports to stdout, **exit 0 = clean or
    advisory-only, exit 1 = blocking**.
-3. **Phase 6 — conclusion write-back** (`experiment-methodology`, when installed): append the
-   round's conclusions to the optional root `conclusions.md` in the extended entry format
-   (Conclusion ledger below) — confidence + boundaries + evidence + **Estimand**; corrections
-   split **strengthened / weakened**; effect-size history entries carry supersedes + frontier
-   state. Append-only; advisory checks only.
+3. **Phase 6 — conclusion write-back** (`experiment-methodology`,
+   `protocols/methodology/`): append the round's conclusions to the optional root
+   `conclusions.md` in the extended entry format (Conclusion ledger below) — confidence +
+   boundaries + evidence + **Estimand**; corrections split **strengthened / weakened**;
+   effect-size history entries carry supersedes + frontier state. Append-only; advisory
+   checks only.
 
 **Blocking is a protocol rule, not a physical gate.** The loop is **write → validate → repair**:
 
@@ -339,12 +346,13 @@ on Viewer launch and on demand.
   requires delta greater than the range across **≥2 independent replicates** (`init` semantics
   only). **No arithmetic is stored** in a Comparison; sample membership is a judgement that
   leaves a trace.
-- **Phase 5 attribution** (`experiment-methodology`, when installed): every claim names its
-  **dimension** and gives that dimension's **Comparison Form result + control increment +
-  Isolation Level** — all four together. The Phase 0 **Protection Surfaces** are reported
-  alongside; an absent protection surface is **unevaluated, not un-degraded**. Dimensions and
-  protection surfaces are diagnostic-layer reporting in the verdict — **never a second
-  ranking axis** (the single **Primary Metric** and the `claim: confirmed` floor stand).
+- **Phase 5 attribution** (`experiment-methodology`, `protocols/methodology/`): every
+  claim names its **dimension** and gives that dimension's **Comparison Form result +
+  control increment + Isolation Level** — all four together. The Phase 0 **Protection
+  Surfaces** are reported alongside; an absent protection surface is **unevaluated, not
+  un-degraded**. Dimensions and protection surfaces are diagnostic-layer reporting in the
+  verdict — **never a second ranking axis** (the single **Primary Metric** and the
+  `claim: confirmed` floor stand).
 - **Flag anomalies** — they route to the next BDP.
 
 ### 7. Continue or return
@@ -355,8 +363,9 @@ on Viewer launch and on demand.
 | Gate blocks / allowance exhausted / debug cap / anomaly / hypothesis failure / methodology hand-back trigger (below) | back to **2–3** (next BDP) |
 | Stop / all branches pruned | **end** |
 
-**Hand-back triggers (`experiment-methodology`, when installed).** Any of these returns to
-the human at a BDP — explain the situation and ask; never resolve them autonomously:
+**Hand-back triggers (`experiment-methodology`, `protocols/methodology/`).** Any of
+these returns to the human at a BDP — explain the situation and ask; never resolve them
+autonomously:
 
 - A **gate conflict** with no preregistered priority.
 - **Selection on an exposed test** — choosing using a test set already seen.
@@ -388,7 +397,7 @@ the human at a BDP — explain the situation and ask; never resolve them autonom
   unambiguous. Protection gates are pre-registered **with a direction**; where the control
   itself may violate an absolute threshold, state the gate **relative to the control**
   (recipe: [`contract.md`](contract.md) §8; methodology-side guidance:
-  `experiment-methodology`, when installed).
+  `protocols/methodology/PROTOCOL.md`).
 - A **failed gate mechanically blocks the branch's pre-registered continuation** (further seeds
   / external-evaluation unlock) and **forces a BDP** — **any** failed gate blocks, regardless
   of which gates the continuation named. You **may not pass it autonomously**.
@@ -447,7 +456,7 @@ Decision remain the authority**, and the workflow stays domain-neutral.
 
 - Each entry is a **numbered statement + confidence grade + evidence links** to Experiment
   Nodes, Comparisons, and Decisions (+ status).
-- **Extended entry format (`experiment-methodology` Phase 6, when installed):** each
+- **Extended entry format (`experiment-methodology` Phase 6, `protocols/methodology/`):** each
   conclusion also carries its **boundaries** and its **Estimand**; a correction states
   separately which earlier conclusions this round **strengthened** and which it **weakened**.
   **Effect-size history** entries note which version they **supersede** and whether the

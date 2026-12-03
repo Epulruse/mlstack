@@ -16,7 +16,9 @@ Outputs (generated — never hand-edit):
       templates/skills/<name>/ (SKILL.md + supporting files such as scripts/,
       PRIORS.md, NULLS.md, PROTOCOL.md), copied verbatim as a self-contained
       bundle.
-  (c) Root dogfood instance: protocols/, scripts/{validate,viewer,viewer_i18n}.py,
+  (c) Root dogfood instance: protocols/ (including protocols/methodology/ — the
+      project-local methodology references, same canonical templates as the
+      skills/experiment-methodology/ bundle), scripts/{validate,viewer,viewer_i18n}.py,
       AGENTS.md, CLAUDE.md, GLOSSARY.md (from templates/seed), and the two thin
       project skill copies (.agents/skills/... and .claude/skills/..., from
       templates/seed/SKILL.project.md).
@@ -143,6 +145,13 @@ def plan(root: Path) -> dict[str, bytes]:
     # (c) root dogfood instance.
     for rel, data in _tree_bytes(templates / "protocols").items():
         out[f"protocols/{rel}"] = data
+    # Project-local methodology references: the same copy init scaffolds into
+    # a target's protocols/methodology/ (canonical source: the methodology
+    # skill templates; the plugin bundle above stays the distribution source).
+    # protocols/ is an owned tree, so these outputs ride the drift gate and
+    # the unexpected-file scan.
+    for rel, data in _tree_bytes(templates / "skills" / "experiment-methodology").items():
+        out[f"protocols/methodology/{rel}"] = data
     for name in ROOT_SCRIPTS:
         out[f"scripts/{name}"] = (templates / "scripts" / name).read_bytes()
     for name in SEED_ROOT_FILES:
