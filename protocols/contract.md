@@ -314,6 +314,8 @@ data:
 
 `control_values` is frozen config, not a second metrics authority: it records what the gate was pre-registered against, and the `data.hashes` pin + fail-loud drift check keep it honest. The validator does not check gate semantics (prose + entrypoint-side, §9).
 
+Relative **protection** gates additionally require the preregistration to state the intervention's known trade-off direction and why that dimension must not move; for dimensions the intervention is expected to move, prefer a degeneracy floor plus a reported protection surface (methodology guidance — the mechanical gate-binding rule is unchanged).
+
 ## 9. Writing norms (human-enforced at the Branch Decision Point)
 
 These are **writing norms, not schema fields**. Write-time validation (`store.md`) checks the structured block only; **prose quality is enforced by the human at the Branch Decision Point** — earlier and cheaper than a validator. This covers axis-label truthfulness and the hypothesis/derivation norms below.

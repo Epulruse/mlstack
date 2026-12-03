@@ -101,8 +101,11 @@ different dimensionality sharing one regularization grid does not mean equal cap
 inspection: an MLP's effective capacity under weight decay + early stopping is not comparable
 to a Ridge penalty coefficient by reading the config. Before freezing such a change, run a
 cheap **validation-only** regularization/trajectory calibration probe (never the test set) and
-record the chosen setting and its validation evidence in the preregistration. The probe is
-calibration diagnostics, not an experiment node.
+record the chosen setting and its validation evidence in the preregistration. The probe must
+also evaluate **protection-surface** behavior (e.g. validation spread and within-unit ratios)
+against the gate thresholds about to be frozen, so the preregistration does not freeze a gate
+the calibrated design predictably trips. The probe is calibration diagnostics, not an
+experiment node.
 
 ## Numerical hygiene
 
@@ -159,6 +162,25 @@ under the same caliber (or derive an analytic expectation) and calibrate the thr
 against it. A threshold frozen without a probe may be one the baseline itself violates; the
 resulting gate block is a calibration artifact, not evidence against the candidate.
 
+**Choose the gate's role before its form.** Protection surfaces exist to be **reported
+alongside** for human judgement; freezing one as a blocking gate is the exception, not the
+default. A protection gate should guard **degeneracy** — an absolute collapse floor (e.g. a
+spread ratio below a sanity bound), calibrated so the baseline itself clears it — or the
+readout should stay a **reported diagnostic**, with the human judging the trade-off at the
+**Branch Decision Point**.
+
+**Relative-to-control "must not worsen" gates need a trade-off rationale.** A
+relative-to-control protection gate is legitimate only when the preregistration explicitly
+states the intervention's known trade-off direction and why that dimension must not move.
+The bias-variance trade-off means an improvement may legitimately worsen a protection
+dimension: a mechanism that gains accuracy through additional shrinkage moves spread
+readouts by design. Freezing "must not worsen vs the control" on a dimension the intervention
+is expected to move traps the mechanism that produces the gain — that is a human judgement
+call at the BDP (override path), not an automatic block. For dimensions the intervention
+moves, prefer a degeneracy floor plus the reported protection surface. The relative-form
+preference below concerns calibration (like with like), not what a protection gate should
+block.
+
 **Prefer relative-to-control protections**: the candidate's ratio against the control's
 ratio on the same protection readout, with the direction stated — e.g. candidate / control
 ≤ 1 when lower is better, ≥ 1 when higher is better. A relative gate compares like with
@@ -170,6 +192,10 @@ uncalibrated.
 
 Every protection gate states its **direction** explicitly — which side of the threshold
 passes. A threshold without a direction cannot be evaluated.
+
+This is design-time guidance only: whatever **is** frozen as a gate still mechanically blocks
+the branch's pre-registered continuations until a human override at a BDP — seed-only
+replicates are not exempt — and a frozen gate is never relaxed in place (`workflow.md`).
 
 ## Preregistration template
 
@@ -194,8 +220,8 @@ Primary readouts/comparison forms: <each readout → null, difference/ratio/boun
 Caliber:             <existence | deployment>   Deployment target: <point estimation | ranking | scale>
 Split:               <independent-unit definition, level ≥ target unit>
 Power:               <assumption grid → half-width | can ranking be claimed>
-Support matching:    <input/layers/readout/regularization/split/numerics, item by item | head-family change → val-only calibration probe: chosen setting + val evidence>
-Gates and priority:  <each gate → threshold, direction, calibration basis (probe / analytic / relative-to-control) | frozen>
+Support matching:    <input/layers/readout/regularization/split/numerics, item by item | head-family change → val-only calibration probe: chosen setting + val evidence + protection-surface check vs gate thresholds>
+Gates and priority:  <each gate → threshold, direction, calibration basis (probe / analytic / relative-to-control), role (degeneracy floor | relative-to-control + stated trade-off direction) | frozen>
 Extension/stopping:  <frozen>
 Post-hoc slot:       <leave empty, mark post-hoc>
 ```

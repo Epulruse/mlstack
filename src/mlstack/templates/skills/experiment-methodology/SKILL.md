@@ -104,17 +104,31 @@ itself violates. Prefer relative-to-control protections over absolute thresholds
 absolute threshold requires its probe or analytic justification recorded in the
 preregistration. Every gate states its direction explicitly (`PROTOCOL.md`).
 
+Choose each gate's **role** before its form — the preference above is about calibration, not
+about what a gate should block. Protection gates should guard **degeneracy** (an absolute
+collapse floor the baseline clears) or stay **reported diagnostics** on the protection
+surface, judged by the human at the BDP. A relative-to-control "must not worsen" gate is
+legitimate only when the preregistration states the intervention's known trade-off direction
+and why that dimension must not move: the bias-variance trade-off means an improvement may
+legitimately worsen a protection dimension, and an automatic block on a dimension the
+mechanism moves traps the gain itself (`PROTOCOL.md`).
+
 When the head family changes (e.g. analytic Ridge → stochastic MLP), capacity/budget matching
 is not operationalizable by inspection — effective capacity under weight decay + early
 stopping is not comparable to an analytic penalty by reading the config. Before freezing the
 change, run a cheap validation-only regularization/trajectory calibration probe (never the
 test set) and record the chosen setting and its validation evidence in the preregistration
-(`PROTOCOL.md`). The probe is calibration diagnostics, not an experiment node.
+(`PROTOCOL.md`). The probe must also check the protection surface (e.g. validation spread and
+within-unit ratios) against the gate thresholds about to be frozen, so the preregistration
+does not freeze a gate the calibrated design predictably trips. The probe is calibration
+diagnostics, not an experiment node.
 
 **Completion criteria**: the template is filled and frozen; protection gates carry a
-calibration basis and a stated direction; a head-family change carries its validation-only
-calibration probe (chosen setting + val evidence); the slot for post-hoc add-on tests is left
-empty and marked post-hoc.
+calibration basis, a stated direction, and a role (degeneracy floor, or relative-to-control
+with the stated trade-off direction); a head-family change carries its validation-only
+calibration probe (chosen setting + val evidence + protection-surface check against the
+frozen gate thresholds); the slot for post-hoc add-on tests is left empty and marked
+post-hoc.
 
 ## Phase 4: Run
 
