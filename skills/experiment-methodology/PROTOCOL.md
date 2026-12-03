@@ -216,7 +216,7 @@ Isolation control:   <design>
 Isolation level:     <strict | partial | exploratory>
 Co-changes:          <list item by item when partial isolation>
 Dimensions/protection surface: <this task's dimension set | dimensions that must be reported alongside>
-Primary readouts/comparison forms: <each readout → null, difference/ratio/bound/position/increment, direction>
+Primary readouts/comparison forms: <each readout → null, difference/ratio/bound/position/increment, direction | delta sign: MINIMIZE → reference − candidate, MAXIMIZE → candidate − reference (positive = improvement)>
 Caliber:             <existence | deployment>   Deployment target: <point estimation | ranking | scale>
 Split:               <independent-unit definition, level ≥ target unit>
 Power:               <assumption grid → half-width | can ranking be claimed>
@@ -225,6 +225,13 @@ Gates and priority:  <each gate → threshold, direction, calibration basis (pro
 Extension/stopping:  <frozen>
 Post-hoc slot:       <leave empty, mark post-hoc>
 ```
+
+**Delta sign convention.** For a MINIMIZE primary (lower is better), the improvement delta =
+reference − candidate; for MAXIMIZE, candidate − reference — positive always means
+improvement. The convention is frozen with the preregistration, and every comparison verdict
+must use it consistently: a delta signed against the declared direction is a reporting
+error, not a result. Raw arithmetic forms (e.g. candidate − control) are signed quantities;
+re-sign them per the declared direction when reporting improvement deltas or verdicts.
 
 ## Attribution report format
 
@@ -235,11 +242,15 @@ Readout:           <value> [interval]
 Null:              <value/relation/distribution/control | assumptions it depends on>
 Comparison form:   <difference | ratio | bound | position | increment>
 Result:            <quantity computed by that form> [interval]
-Control increment: <candidate − control> [interval]
+Control increment: <delta vs control, signed per the preregistered direction convention> [interval]
 Isolation level:   <strict | partial | exploratory>
 Claim:             <the part jointly supported by all four>
 Boundaries:        <post-hoc? power? support mismatch? exposure? inference scope?>
 ```
+
+Result and control-increment signs follow the delta sign convention frozen in the
+preregistration (MINIMIZE: reference − candidate; MAXIMIZE: candidate − reference;
+positive = improvement).
 
 The claim's scope is the intersection of the four: comparison-form result, control increment,
 isolation level, dimension. When any of them crosses zero or is downgraded, write direction
