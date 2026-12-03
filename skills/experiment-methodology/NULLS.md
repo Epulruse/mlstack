@@ -22,6 +22,10 @@ makes the result valid.
 Subtracting one RMSE from another does not yield an error component. Decompose on MSE,
 report on RMSE.
 
+Protection gates are **Bound**-form thresholds: state each gate's **direction** explicitly —
+which side of the threshold passes — and calibrate it before freezing (`PROTOCOL.md`,
+"Protection gates: calibrate before freezing").
+
 Each entry gives: artifact, null, comparison form, assumptions, boundaries. The formulas in
 entries are generic; this project's numeric instances go in `PROJECT.md`.
 
@@ -81,6 +85,15 @@ evaluation share the same granularity.
 **boundaries** The noise explanation must also be closed by this readout. If one stratum is
 low and another high after stratification, that points at supervision granularity, not the
 model. Reliability precedes calibration attribution.
+
+Match the reliability estimate to the estimand's centering. For a **within-unit-centered
+estimand**, centering has already removed rater main effects, so across-rater variance is
+not the right noise term: an analytic variance-subtraction reliability built on it
+over-subtracts and can collapse to R = 0. Prefer the **constructive split-half null** —
+split the raters into two halves, correlate the half-aggregate readouts under the same
+centered caliber, and apply the **Spearman–Brown correction** to recover full-rater
+reliability. The analytic variance-subtraction form applies to **uncentered / aggregate
+estimands**, where rater main effects remain part of the quantity being estimated.
 
 ---
 

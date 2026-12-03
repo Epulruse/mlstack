@@ -1,8 +1,11 @@
 """``mlstack`` command line.
 
 Subcommands:
-    mlstack init [TARGET] [--force] [--no-venv] [--repo OWNER/REPO]
+    mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]
         Idempotent, non-destructive project scaffolding (mlstack.scaffold).
+        On a non-git target, warns with the bootstrap commands unless
+        --git-init opts into git init -b main + an initial commit honoring
+        .gitignore (never pushes).
     mlstack build [--check]
         Plugin artifact build, dispatched lazily to mlstack.build.run(argv).
 """
@@ -32,6 +35,10 @@ def _parser() -> argparse.ArgumentParser:
                              "canonical templates (default: preserve them)")
     p_init.add_argument("--no-venv", action="store_true",
                         help="skip .venv creation via uv")
+    p_init.add_argument("--git-init", action="store_true",
+                        help="on a non-git target: git init -b main + initial "
+                             "commit of the existing tree honoring .gitignore "
+                             "(never pushes; existing repos are kept untouched)")
     p_init.add_argument("--repo", default=DEFAULT_REPO, metavar="OWNER/REPO",
                         help="plugin repository used in the printed install "
                              f"commands (default: {DEFAULT_REPO})")
@@ -69,7 +76,7 @@ def _print_install_commands(repo: str) -> None:
 
 def _init(args: argparse.Namespace) -> int:
     report = scaffold.init(Path(args.target), force=args.force,
-                           no_venv=args.no_venv)
+                           no_venv=args.no_venv, git_init=args.git_init)
     print(f"mlstack init: {report.target}")
     _print_list("created", report.created)
     _print_list("skipped (identical)", report.skipped)
@@ -79,6 +86,22 @@ def _init(args: argparse.Namespace) -> int:
     if report.gitignore_added:
         print(f"  .gitignore: appended {len(report.gitignore_added)} line(s): "
               + ", ".join(report.gitignore_added))
+    if report.gitignore_indexed:
+        print(f"  WARNING: {len(report.gitignore_indexed)} already-indexed data "
+              "file(s) match the ignore patterns; adding ignores does NOT "
+              "unstage them (left tracked, nothing unstaged):")
+        for path in report.gitignore_indexed:
+            print(f"    {path}")
+        print("  To rebuild the index honoring .gitignore (files stay on disk):")
+        print("    git rm -r --cached .")
+        print("    git add -A")
+        print('    git commit -m "rebuild index honoring .gitignore"')
+    if report.git:
+        print(f"  git: {report.git}")
+    if report.git_warning:
+        print("  WARNING:")
+        for line in report.git_warning.splitlines():
+            print(f"    {line}")
     print(f"  project skills: {report.skill_origin}")
     print(f"  env: {report.env}")
     if report.validator_code is None:

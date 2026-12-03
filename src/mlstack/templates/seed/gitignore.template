@@ -1,3 +1,17 @@
+# mlstack data split-by-kind (protocols/store.md §2):
+#   - Small identity-bearing files under data/ (ratings, split/holdout
+#     assignments, rosters) are COMMITTED — deliberately not ignored here.
+#   - Large corpora / audio / features are IGNORED below and hash-pinned in
+#     the Dataset Version registry (datasets/<slug>-v<N>.yaml) instead.
+# NOTE: adding ignore patterns does NOT unstage already-indexed files. If
+# large data files were committed before these patterns existed, rebuild the
+# index honoring .gitignore (working-tree files stay on disk):
+#     git rm -r --cached .
+#     git add -A
+#     git commit -m "rebuild index honoring .gitignore"
+# `mlstack init` appends missing patterns and warns about indexed data files
+# that match them; it never unstages anything itself.
+
 # Execution outputs — wholly gitignored (spec §3)
 runs/
 

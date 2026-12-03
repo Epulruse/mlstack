@@ -41,8 +41,9 @@ Write a **full, self-contained YAML config per node** — never a parent-diff. D
 
 ### `hyperparams.seed_semantics` — the one required key
 
-- Set `hyperparams.seed_semantics` ∈ `init` \| `subset` \| `split`. It lives inside the free `hyperparams` subtree, so the field list is unchanged.
-- **Only `init` yields independent replicates.** `subset` / `split` seeds select a data subset or split and are automatically excluded from variance samples — they yield variants, not replicates (see **Replication** in `GLOSSARY.md`).
+- Set `hyperparams.seed_semantics` ∈ `init` \| `subset` \| `split` \| `deterministic`. It lives inside the free `hyperparams` subtree, so the field list is unchanged.
+- **Only `init` yields independent replicates.** `subset` / `split` seeds select a data subset or split and are automatically excluded from variance samples — they yield variants, not replicates (see **Replication** in `GLOSSARY.md`). `deterministic` marks an analytic/deterministic head whose re-runs are identical (range 0): its replication children **never count as independent replicates and cannot support `claim: confirmed`** — the counting rule is unchanged (only `init` counts).
+- **Deterministic heads are directional-only by design.** A `deterministic` head (e.g. an analytic Ridge fit) can never reach `claim: confirmed`: the machine floor (≥2 independent `init` replicates, delta > range) is **unreachable by design — the intended outcome, not a gap to patch**. Clustered intervals on the sampling axis are **labelled diagnostics, not a confirmation route**. A deterministic node reports **directional evidence**; confirmation requires genuinely stochastic `init` replicates. This is a deliberate design ruling — do not open a clustered-interval confirmation path.
 - Treat this as a hard, machine-decidable field, not a soft convention: a config-diff rule alone cannot catch a seed that *selects a subset*. Existence + enum are checked at write time (`store.md`). With no independent replicates a **Comparison** `claim` cannot reach `confirmed`.
 
 ### `primary_metric` rules
@@ -75,7 +76,7 @@ data:
     data/ratings/holdout.csv: 3b1f2a9c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8
   dataset: ds-strict-v2        # optional Dataset Version ref
 hyperparams:
-  seed_semantics: init           # required key: init | subset | split
+  seed_semantics: init           # required key: init | subset | split | deterministic
   alpha: 1.0                     # free knob
 primary_metric:
   name: holdout.v_rmse
@@ -286,6 +287,32 @@ Keep acceptance **Gates** in the experiment layer with **zero contract change**:
 - Independent `verify_*.py` re-computation stays an optional artifact under `runs/`.
 - Do not hide gates from the store: gate failure is exactly what the human's branch closures rest on.
 - **Stage-gate continuation binding lives in [`workflow.md`](workflow.md):** a failed gate mechanically blocks the branch's pre-registered continuation (further seeds, external evaluation) until the human overrides at a **Branch Decision Point**; continuing past it means a **new pre-registered gate, never a relaxed one**.
+- **Name the unlock gates explicitly:** the pre-registration states, **per continuation, exactly which gate(s) unlock it**, so a mixed outcome ("shape passed but protection failed") is unambiguous. The mechanical block rule is unchanged — **any** failed gate blocks until human override at a BDP. Protection gates are pre-registered **with a direction**; where the control itself may violate an absolute threshold, state the gate **relative to the control** (recipe below; methodology-side guidance: `experiment-methodology`, when installed).
+
+### Relative gates (control-relative thresholds)
+
+When the control itself may violate an absolute threshold, an absolute gate misreads a real improvement as a failure. Pre-register the gate **relative to the control** instead — still **zero contract change**: everything lives in the free `hyperparams` subtree + the existing `data.hashes` pin.
+
+1. **Freeze the control's readings** in the candidate's config: `hyperparams.control_values` — a flat map of metric key → the exact value read from the control node's record (the readings the gate is pre-registered against).
+2. **Pin the control's `metrics.json`** with a `data.hashes` entry (`runs/<control-id>/metrics.json` → sha256), so the frozen values are traceable to the pinned artifact (run-artifact consumption, §11). Reference the pinned file in `data.paths` when the entrypoint reads it.
+3. **Runtime drift check, fail-loud:** the entrypoint compares the pinned control readings against `hyperparams.control_values` and **aborts (non-zero exit, no `metrics.json`) on any drift** — a drifted control invalidates the relative gate. Never silently rebase the gate onto new control values; that is a new pre-registration.
+4. **Relative gate = candidate ratio vs the frozen control ratio, direction stated.** E.g. for a minimize primary, pass iff `candidate.v_rmse / control_values.v_rmse <= gate_ratio_max`; emit `gate.<name>` = 0/1 as usual. The ratio's reference and direction are part of the pre-registration.
+
+```yaml
+# candidate config excerpt — relative gate against frozen control readings
+hyperparams:
+  seed_semantics: init
+  control_values:              # frozen from the control node's record
+    holdout.v_rmse: 0.51
+  gate_rmse_ratio_max: 1.0     # pass iff candidate/control <= 1.0 (minimize)
+data:
+  paths:
+    - runs/n001-base/metrics.json
+  hashes:
+    runs/n001-base/metrics.json: 3b1f2a9c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8
+```
+
+`control_values` is frozen config, not a second metrics authority: it records what the gate was pre-registered against, and the `data.hashes` pin + fail-loud drift check keep it honest. The validator does not check gate semantics (prose + entrypoint-side, §9).
 
 ## 9. Writing norms (human-enforced at the Branch Decision Point)
 
@@ -321,7 +348,7 @@ When the `experiment-methodology` skill is installed, the hypothesis/derivation 
 ### Evidence floor & Uncertainty Axes
 
 - The mandatory floor is **every sample value listed + mean + range(min–max)**.
-- `claim: confirmed` requires **delta greater than the range across independent replicates**, with **≥2 independent replicates** in the Comparison's `sample`. Only `seed_semantics: init` counts as independent (§2). **No p-values.**
+- `claim: confirmed` requires **delta greater than the range across independent replicates**, with **≥2 independent replicates** in the Comparison's `sample`. Only `seed_semantics: init` counts as independent (§2) — `subset`/`split` yield variants, and `deterministic` re-runs are identical (range 0), never independent replicates. A deterministic head is therefore **directional-only by design**: its Comparisons stay `unconfirmed` and report direction; a clustered sampling-axis interval is a labelled diagnostic, never a confirmation route (§2). **No p-values.**
 - `std` and CIs are **permitted as optional, labelled diagnostics** (`*.sd`, `*.ci95_low/high`); they are not the floor statistic. The range test is a **floor, not a ceiling** — a labelled CI may be presented alongside it and the human judges.
 - A verdict citing an interval **must label its Uncertainty Axis** (test-item sampling / training initialization / subset selection) and **must not pass a sampling CI off as seed variance**. An interval speaks only for its own axis.
 - The asymmetric-sample "beats range" display guard (n=1 vacuous range) is **Viewer-only derived rendering** — see [`viewer.md`](viewer.md); the recorded `claim` remains the authority.

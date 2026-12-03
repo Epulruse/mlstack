@@ -32,7 +32,7 @@ ADVISORY = "advisory"
 
 _EXECUTED = frozenset({"done", "failed", "pruned"})
 _STATES = frozenset({"planned", "running", "done", "failed", "abandoned", "pruned"})
-_SEED_SEMANTICS = frozenset({"init", "subset", "split"})
+_SEED_SEMANTICS = frozenset({"init", "subset", "split", "deterministic"})
 _DIRECTIONS = frozenset({"maximize", "minimize"})
 _ACTIONS = frozenset({"extend", "prune", "merge", "stop"})
 _CLAIMS = frozenset({"confirmed", "unconfirmed"})
@@ -206,10 +206,30 @@ def _evidence_ids(evidence) -> tuple[list[str], int]:
     """Extract Comparison ids from a Decision's evidence field.
 
     Accepts a list of ids, a list of {id|comparison: ...} mappings, a single
-    id string, or a mapping of id -> claim. Returns (ids, malformed_count).
+    id string, or a mapping of id -> claim. An entry may also be a
+    {kind: human-instruction, text: ...} mapping (an inaugural BDP resting on
+    a human instruction, no Comparison yet): well-formedness only — exact
+    kind + non-empty text — no resolution, no id extracted, never counts as
+    confirmed evidence. Returns (ids, malformed_count).
     """
     ids: list[str] = []
     bad = 0
+
+    def mapping_entry(entry: dict) -> None:
+        nonlocal bad
+        if "kind" in entry:
+            if (entry.get("kind") != "human-instruction"
+                    or not _nonempty_str(entry.get("text"))):
+                bad += 1
+            return
+        ref = entry.get("id")
+        if not isinstance(ref, str):
+            ref = entry.get("comparison")
+        if isinstance(ref, str):
+            ids.append(ref)
+        else:
+            bad += 1
+
     if isinstance(evidence, str):
         ids.append(evidence)
     elif isinstance(evidence, list):
@@ -217,21 +237,18 @@ def _evidence_ids(evidence) -> tuple[list[str], int]:
             if isinstance(entry, str):
                 ids.append(entry)
             elif isinstance(entry, dict):
-                ref = entry.get("id")
-                if not isinstance(ref, str):
-                    ref = entry.get("comparison")
-                if isinstance(ref, str):
-                    ids.append(ref)
-                else:
-                    bad += 1
+                mapping_entry(entry)
             else:
                 bad += 1
     elif isinstance(evidence, dict):
-        for key in evidence:
-            if isinstance(key, str):
-                ids.append(key)
-            else:
-                bad += 1
+        if "kind" in evidence:
+            mapping_entry(evidence)
+        else:
+            for key in evidence:
+                if isinstance(key, str):
+                    ids.append(key)
+                else:
+                    bad += 1
     else:
         bad += 1
     return ids, bad
@@ -485,7 +502,8 @@ def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, add)
         semantics = hyperparams.get("seed_semantics") if isinstance(hyperparams, dict) else None
         if semantics not in _SEED_SEMANTICS:
             add(rid, "seed-semantics", BLOCKING,
-                f"hyperparams.seed_semantics {semantics!r} missing or not in init|subset|split")
+                f"hyperparams.seed_semantics {semantics!r} missing or not in "
+                "init|subset|split|deterministic")
 
         # -- uncertainty_axes well-formedness only (no key/glob matching) --
         axes = cfg.get("uncertainty_axes")
@@ -538,9 +556,16 @@ def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, add)
             if child_seq is not None and parent_seq is not None and parent_seq >= child_seq:
                 add(rid, "parent-sequence", BLOCKING,
                     f"parent {parent_id!r} sequence must be lower than child {rid!r}")
-            if parent.node_ok and parent.status in _STATES and parent.status not in _EXECUTED:
+            # Staged by the CHILD: a planned/abandoned child may carry a
+            # pending edge to a planned parent (created-at-proposal); the
+            # edge is enforced once the child runs or has executed.
+            if ((rec.status in _EXECUTED or rec.status == "running")
+                    and parent.node_ok and parent.status in _STATES
+                    and parent.status not in _EXECUTED):
                 add(rid, "parent-executed", BLOCKING,
-                    f"parent {parent_id!r} has status {parent.status!r}; parents must have executed")
+                    f"parent {parent_id!r} has status {parent.status!r}; parents must have "
+                    "executed before the child runs (pending edges are legal only while "
+                    "the child is planned/abandoned)")
 
         # -- decision ref (present refs must resolve; executed nodes need one) --
         decision_ref = node.get("decision")
@@ -757,7 +782,11 @@ def _check_comparisons(nodes_by_id, kinds, comparisons, add):
 
 
 def _independent_replicate(rec: _NodeRec | None, kinds: dict) -> bool:
-    """Replication-kind node with seed_semantics init (derived, never stored)."""
+    """Replication-kind node with seed_semantics init (derived, never stored).
+
+    subset/split yield variants, not replicates; deterministic re-runs are
+    identical (range 0) — none of them ever counts as an independent replicate.
+    """
     if rec is None or not rec.node_ok or not rec.config_ok:
         return False
     if kinds.get(rec.id) != "replication":
@@ -800,7 +829,8 @@ def _check_decisions(nodes, nodes_by_id, comparisons, decisions, add):
         refs, bad = _evidence_ids(evidence)
         if bad:
             add(did, "decision-required", BLOCKING,
-                f"{bad} evidence entry/entries malformed (need Comparison ids)")
+                f"{bad} evidence entry/entries malformed (need Comparison ids or "
+                "{kind: human-instruction, text: <non-empty string>})")
         confirmed = False
         for ref in refs:
             comparison = comparisons.get(ref)

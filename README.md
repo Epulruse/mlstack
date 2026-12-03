@@ -20,7 +20,8 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 - **The repo is private.** Git credentials are required — run `gh auth login` (or configure a credential manager) first. Local-checkout alternative: `uvx --from <path-to-mlstack> mlstack init`.
 - **Idempotent adopt-or-create**: an existing mlstack project is adopted, a fresh directory is scaffolded new. Init never touches existing user code.
 - Creates an optional uv `.venv` (`--no-venv` to skip), runs the validator, and prints the per-harness install commands.
-- Full form: `mlstack init [TARGET] [--force] [--no-venv] [--repo OWNER/REPO]` (`TARGET` defaults to the current directory).
+- **Git is opt-in (`--git-init`)**: on a non-git target, init without the flag warns and prints the exact commands; with the flag it runs `git init -b main`, writes kind-aware ignores, and makes an initial commit honoring them — **never pushes**. `data/` is split by kind: identity files (ratings, splits, rosters) are committed, large corpora are ignored and hash-pinned. Adding ignores does not unstage already-indexed files — rebuild with `git rm -r --cached .` and re-commit.
+- Full form: `mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]` (`TARGET` defaults to the current directory).
 
 **In-agent alternative:** install the plugin (below), then run `/mlstack-init` — it explores the repo, confirms the plan with you, runs init, verifies, and reports.
 

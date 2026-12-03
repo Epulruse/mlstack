@@ -850,6 +850,132 @@ class StagingTests(_StoreTest):
 
 
 # --------------------------------------------------------------------------
+# F3: Decision evidence kinds (Comparison ids + human-instruction mappings)
+# --------------------------------------------------------------------------
+class DecisionEvidenceKindTests(_StoreTest):
+    def test_inaugural_human_instruction_evidence(self):
+        # Inaugural BDP: a planned node, no Comparison yet — the Decision
+        # rests on the human's instruction.
+        self.store.dataset("ds-a-v1")
+        self.store.node("n001-base", status="planned", metrics=_OMIT, decision=None)
+        self.store.decision("d001-init", action="extend", targets=["n001-base"],
+                            allowance=2,
+                            evidence=[{"kind": "human-instruction",
+                                       "text": "Establish the baseline first."}])
+        self.assertEqual(validate.scan(self.root), [])
+
+    def test_mixed_evidence_kinds(self):
+        self.store.baseline()
+        self.store.decision("d002-x", targets=["n001-base"],
+                            evidence=["c001-cmp",
+                                      {"kind": "human-instruction",
+                                       "text": "Also expand seeds."}])
+        self.assertEqual(validate.scan(self.root), [])
+
+    def test_single_human_instruction_mapping(self):
+        self.store.baseline()
+        self.store.decision("d002-x", targets=["n001-base"],
+                            extra={"evidence": {"kind": "human-instruction",
+                                                "text": "Human instruction."}})
+        self.assertEqual(validate.scan(self.root), [])
+
+    def test_malformed_human_instruction_entries(self):
+        self.store.baseline()
+        cases = [
+            {"kind": "human-instruction"},                 # text missing
+            {"kind": "human-instruction", "text": ""},     # empty text
+            {"kind": "human-instruction", "text": "   "},  # whitespace-only
+            {"kind": "human-instruction", "text": 42},     # non-string text
+            {"kind": "human", "text": "wrong kind"},       # kind not exact
+            {"kind": "comparison", "id": "c001-cmp"},      # kind not exact
+        ]
+        for entry in cases:
+            with self.subTest(entry=entry):
+                self.store.decision("d002-x", targets=["n001-base"],
+                                    evidence=[entry])
+                self.assert_blocking("decision-required")
+
+    def test_human_instruction_never_counts_as_confirmed(self):
+        self.store.baseline()
+        self.store.decision("d002-x", action="prune", targets=["n002-rep"],
+                            evidence=[{"kind": "human-instruction",
+                                       "text": "Kill this branch."}])
+        self.assert_blocking("graded-evidence")
+        self.store.rewrite_decision(
+            "d002-x", lambda d: d.update(override="Human judgement: branch is dead."))
+        self.assertNotIn("graded-evidence", blocking_rules(validate.scan(self.root)))
+
+
+# --------------------------------------------------------------------------
+# F4: parent-executed staging (pending edges at proposal time)
+# --------------------------------------------------------------------------
+class ParentStagingTests(_StoreTest):
+    def _planned_parent(self):
+        self.store.node("n004-plan", status="planned", metrics=_OMIT, decision=None)
+
+    def test_planned_child_of_planned_parent_is_legal(self):
+        self.store.baseline()
+        self._planned_parent()
+        self.store.node("n005-child", status="planned", parents=["n004-plan"],
+                        metrics=_OMIT, decision=None)
+        self.assertEqual(validate.scan(self.root), [])
+
+    def test_abandoned_child_of_planned_parent_is_legal(self):
+        self.store.baseline()
+        self._planned_parent()
+        self.store.node("n005-child", status="abandoned", parents=["n004-plan"],
+                        metrics=_OMIT, decision=None)
+        self.assertEqual(validate.scan(self.root), [])
+
+    def test_running_child_of_planned_parent_blocks(self):
+        self.store.baseline()
+        self._planned_parent()
+        self.store.node("n005-run", status="running", parents=["n004-plan"],
+                        metrics=_OMIT, decision=None)
+        self.assert_blocking("parent-executed")
+
+    def test_executed_child_of_planned_parent_blocks(self):
+        self.store.baseline()
+        self._planned_parent()
+        for status in ("done", "failed", "pruned"):
+            with self.subTest(status=status):
+                self.store.node("n005-child", status=status, parents=["n004-plan"])
+                self.assert_blocking("parent-executed")
+
+    def test_planned_child_dangling_parent_still_blocks(self):
+        self.store.baseline()
+        self.store.node("n005-child", status="planned", parents=["n099-nope"],
+                        metrics=_OMIT, decision=None)
+        self.assert_blocking("dangling-ref")
+
+
+# --------------------------------------------------------------------------
+# F5: seed_semantics deterministic (valid enum, never independent)
+# --------------------------------------------------------------------------
+class DeterministicSemanticsTests(_StoreTest):
+    def test_deterministic_is_valid_enum(self):
+        self.store.baseline()
+        self.store.node("n004-det", semantics="deterministic")
+        self.assertEqual(validate.scan(self.root), [])
+
+    def test_deterministic_replicates_not_independent(self):
+        self.store.dataset("ds-a-v1")
+        self.store.node("n001-base", seed=1, semantics="deterministic")
+        self.store.node("n002-det", parents=["n001-base"], seed=2,
+                        semantics="deterministic")
+        self.store.node("n003-det2", parents=["n001-base"], seed=3,
+                        semantics="deterministic")
+        self.store.comparison("c001-cmp",
+                              nodes=["n001-base", "n002-det", "n003-det2"],
+                              sample={"n001-base": ["n001-base", "n002-det", "n003-det2"]},
+                              claim="confirmed")
+        self.store.decision("d001-init",
+                            targets=["n001-base", "n002-det", "n003-det2"],
+                            allowance=5, evidence=["c001-cmp"])
+        self.assert_blocking("confirmed-replicates")
+
+
+# --------------------------------------------------------------------------
 # excluded checks must NOT fire
 # --------------------------------------------------------------------------
 class ExcludedChecksTests(_StoreTest):

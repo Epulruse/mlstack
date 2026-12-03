@@ -138,6 +138,25 @@ analysis must say plainly that it is an add-on.
 
 Isolation levels likewise are never upgraded post-hoc. To upgrade, preregister again.
 
+## Protection gates: calibrate before freezing
+
+Before freezing protection thresholds, run a **zero-training readout probe** on the baseline
+under the same caliber (or derive an analytic expectation) and calibrate the thresholds
+against it. A threshold frozen without a probe may be one the baseline itself violates; the
+resulting gate block is a calibration artifact, not evidence against the candidate.
+
+**Prefer relative-to-control protections**: the candidate's ratio against the control's
+ratio on the same protection readout, with the direction stated — e.g. candidate / control
+≤ 1 when lower is better, ≥ 1 when higher is better. A relative gate compares like with
+like; an absolute level the control itself violates cannot manufacture a block.
+
+**Absolute thresholds require justification**: the probe readout or the analytic expectation
+must be recorded in the preregistration. An absolute protection gate without it is
+uncalibrated.
+
+Every protection gate states its **direction** explicitly — which side of the threshold
+passes. A threshold without a direction cannot be evaluated.
+
 ## Preregistration template
 
 Fill in and freeze before seeing any result.
@@ -162,7 +181,7 @@ Caliber:             <existence | deployment>   Deployment target: <point estima
 Split:               <independent-unit definition, level ≥ target unit>
 Power:               <assumption grid → half-width | can ranking be claimed>
 Support matching:    <input/layers/readout/regularization/split/numerics, item by item>
-Gates and priority:  <frozen>
+Gates and priority:  <each gate → threshold, direction, calibration basis (probe / analytic / relative-to-control) | frozen>
 Extension/stopping:  <frozen>
 Post-hoc slot:       <leave empty, mark post-hoc>
 ```

@@ -74,6 +74,16 @@ The monotonic node sequence gives a topological order for free: a parent's seque
 - **Small identity-bearing files** — ratings, split/holdout assignments, rosters — are **committed**.
 - **Large corpora/audio/features** are **gitignored** and **hash-pinned in the registry**, with hashes computed **once at registration** (see [Dataset Version registry](#4-dataset-version-registry)).
 
+**Adding ignores does not unstage already-indexed files.** If large data files were indexed before the ignore patterns existed, they stay tracked until the index is rebuilt (working-tree files stay on disk):
+
+```
+git rm -r --cached .
+git add -A
+git commit -m "rebuild index honoring .gitignore"
+```
+
+`mlstack init` appends only the missing ignore lines and **warns** when already-indexed `data/` files match them; it never unstages anything itself.
+
 **Run-artifact consumption:** a node consuming another run's artifacts pins them via its **committed config `data` path + `data.hashes` entry** (`data.hashes` is a map of repo-relative path → sha256 hex). The hash lives in a committed record, so the pin **survives the `runs/` gitignore boundary**. There is **no artifact copying into the store**. Reproducing a consuming node requires the artifact to still exist locally (personal single-machine, best-effort).
 
 `data/` semantics, the `data` ref shape, and identity comparability rules live in [`contract.md`](contract.md) and [Dataset Version registry](#4-dataset-version-registry) below.
@@ -314,6 +324,7 @@ Checks stage by **whether the node has executed**:
 
 - **Executed nodes — `done` / `failed` / `pruned`** (pruned = executed, branch judged dead) — get the **full checklist**.
 - **Never-executed / mid-execution nodes — `planned` / `running` / `abandoned`** — get **schema + reference checks only**. A `planned` config is not yet frozen; a `running` node has a frozen config but no metrics/`code_ref` results yet — execution checks would false-warn.
+- **The parent-executed check is staged by the child:** it fires only when the child is `running` or executed (`done`/`failed`/`pruned`). A `planned`/`abandoned` child may carry a **pending edge** to a `planned` parent — nodes are created at proposal time, so a proposal may point at another proposal. Parent **existence** (dangling-ref) is checked at every stage.
 - The optional **Conclusion ledger**, if present, gets **advisory** id-uniqueness/monotonic + evidence-ref resolution (at most advisory). The ledger is a convention, not a record kind.
 
 **Scan-level failures:** a record that fails to parse (YAML syntax error) or cannot be read is a **blocking Finding** — rule name + record id + detail, **exit 1**. The store cannot be trusted, so the loop must not proceed; repair is mechanical (the agent fixes the file). The Viewer renders everything it can parse and shows the Finding conspicuously — it never refuses to render.
@@ -336,7 +347,7 @@ Severities are fixed by the resolved source tickets (bracketed numbers refer to 
 | Check | Source |
 |---|---|
 | Parent sequence < child sequence | [05] |
-| Parents exist and have executed (`done`/`failed`/`pruned`) | [05] |
+| Parents exist (all stages); parents have executed (`done`/`failed`/`pruned`) when the child is `running` or executed — `planned`/`abandoned` children may carry pending edges to `planned` parents (§9.5) | [05] |
 | No dangling refs — parents, `decision`, `dataset`, `supersedes`, Comparison `sample` ids, Decision `targets`/`evidence` | [05/07/10/12] |
 | Executed-node `fingerprint` recomputes to the stored value (the machine-decidable fragment of config freezing; the freeze itself is a protocol norm backed by this check) | [05/06] |
 | Required fields — `derivation` when parents non-empty, `primary_metric` name+direction | [05] |
@@ -346,12 +357,12 @@ Severities are fixed by the resolved source tickets (bracketed numbers refer to 
 | `patch.diff` applies cleanly to that sha | [06] |
 | Node id ↔ directory name ↔ out dir name agree | [06] |
 | Primary may not name a diagnostic count or a `gate.*` key (counts and gate verdicts are Diagnostic Metrics by definition) | [07] |
-| `hyperparams.seed_semantics` present ∈ `init\|subset\|split` | [07] |
+| `hyperparams.seed_semantics` present ∈ `init\|subset\|split\|deterministic` | [07] |
 | Comparison carries `sample`+`claim` and **no stored arithmetic** (mean/range/delta are derived by the Viewer; a stored number is a second authority that can drift from the node records) | [07] |
 | `sample` ids exist and belong to the compared node set | [07] |
 | `claim: confirmed` requires ≥2 independent replicates in `sample` (replication = execution-relevant subtree differs from the single parent only in `seed`, per 08's correction; `seed_semantics: init`) | [07/08] |
 | Executed node `decision` ref resolves (`planned`/`abandoned` nodes may lack it) | [10] |
-| Decision required fields (`action` ∈ extend/prune/merge/stop, `targets` exist, `allowance` positive int, `evidence` refs resolve) | [10] |
+| Decision required fields (`action` ∈ extend/prune/merge/stop, `targets` exist, `allowance` positive int, `evidence` entries well-formed: Comparison id refs resolve; `{kind: human-instruction, text}` entries need the exact kind + non-empty text, no resolution — the inaugural-BDP pattern, schema in [`workflow.md`](workflow.md)) | [10] |
 | Graded-evidence consistency (prune/merge need `confirmed` OR explicit override) | [10/07] |
 | Allowance accounting (executed nodes referencing a Decision ≤ granted `allowance`; remaining allowance is derived, never stored) | [10] |
 | **Debug cap** — 4th consecutive debug node in a failure lineage with no intervening Decision (§9.6) | [13, Q3] |
@@ -362,7 +373,7 @@ Severities are fixed by the resolved source tickets (bracketed numbers refer to 
 
 Notes on the replication-dependent checks:
 
-- The **execution-relevant subtree** compared for replication is `entrypoint`, `seed`, `data`, `hyperparams`, `primary_metric`, `env` — **excluding `hypothesis` and `parents`**, which are required config fields and necessarily differ between a parent and its child (the uncorrected "config differs only in `seed`" test could never fire). Only `seed_semantics: init` yields independent replicates.
+- The **execution-relevant subtree** compared for replication is `entrypoint`, `seed`, `data`, `hyperparams`, `primary_metric`, `env` — **excluding `hypothesis` and `parents`**, which are required config fields and necessarily differ between a parent and its child (the uncorrected "config differs only in `seed`" test could never fire). Only `seed_semantics: init` yields independent replicates. `deterministic` marks analytic/deterministic heads whose re-runs are identical (range 0): a deterministic node's replication children **never count as independent replicates and cannot support `claim: confirmed`** (counting rule unchanged — only `init` counts).
 - Both checks consume the **derived node kind** (kind is derived, never stored): fixed priority chain `draft` (no parents) → `merge` (multiple parents) → `debug` (parent failed) → `replication` (single parent, execution-relevant config differs only in `seed`) → `improve`. **Do not validate against 05's original fingerprint-equality replication test** — it was amended by 07/08.
 
 #### Advisory

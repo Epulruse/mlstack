@@ -219,6 +219,8 @@ Init scaffolds an **experiment project** (substrate + store skeleton); plugin in
 - **Never touch existing user code.** Init writes only mlstack-owned substrate files (`AGENTS.md`, `CLAUDE.md`, `GLOSSARY.md`, `PROJECT.md`, `protocols/`, `scripts/`, store skeleton). Existing user files are preserved. The root **`PROJECT.md`** is the project-facts scaffold (effect-size history, dimensions and protection surfaces, unit hierarchy, deployment thresholds, tested priors) read at orient — project-local, never part of the plugin bundle.
 - **All state project-local** (§4). Init writes **no user-global config** — pstack's `~/.claude/rules/…` pattern is explicitly rejected ([pstack.md](../.scratch/plugin-packaging-research/pstack.md) §9).
 - Creates an **optional uv `.venv`** (`--no-venv` skips it), **runs the validator** on the resulting store, and **prints the per-harness install commands** (§8).
+- **Git initialization is opt-in (`--git-init`).** On a **non-git target**, init without the flag prints a **warning plus the exact commands** to initialize git manually — it never initializes git on its own. With `--git-init`, init runs **`git init -b main`**, writes **kind-aware ignores**, and makes an **initial commit honoring those ignores**. It **never pushes**.
+- **`data/` is split by kind at the git boundary** ([store.md](store.md) §2): small identity-bearing files (ratings, split/holdout assignments, rosters) are **committed**; large corpora/audio/features are **gitignored and hash-pinned** in the **Dataset Version** registry. **Adding ignore rules does not unstage files already indexed** — rebuild the index with `git rm -r --cached .` and re-commit.
 
 ### Front door 1 — CLI via uvx
 
@@ -228,7 +230,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 
 - `uvx` runs the CLI in a **temporary isolated env** — zero-install, no PyPI ([uv tools guide](https://docs.astral.sh/uv/guides/tools/); [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §4).
 - **The repo is private → git credentials required** (`gh auth login` or a credential manager). **Local-checkout fallback**: `uvx --from <path-to-mlstack> mlstack init`.
-- Full form: **`mlstack init [TARGET] [--force] [--no-venv] [--repo OWNER/REPO]`**. `TARGET` defaults to the current directory. `--no-venv` skips `.venv` creation. `--force` re-applies mlstack-owned files over an existing adoption (user code still never touched). `--repo OWNER/REPO` supplies the GitHub repo identity used in the printed install commands.
+- Full form: **`mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]`**. `TARGET` defaults to the current directory. `--no-venv` skips `.venv` creation. `--force` re-applies mlstack-owned files over an existing adoption (user code still never touched). `--git-init` opts into git initialization on a non-git target (`git init -b main` + kind-aware ignores + initial commit honoring ignores, never push); without it, init warns and prints the exact commands (shared semantics above). `--repo OWNER/REPO` supplies the GitHub repo identity used in the printed install commands.
 - Persistent CLI optional: `uv tool install git+https://github.com/Epulruse/mlstack`.
 
 ### Front door 2 — in-agent `/mlstack-init` skill

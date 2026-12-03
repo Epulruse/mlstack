@@ -98,13 +98,24 @@ Write the estimand first: target population, target unit, target effect, conditi
 clustering level must not be below the target-unit level; otherwise narrow the inference
 scope to the level the clustering supports.
 
-**Completion criteria**: the template is filled and frozen; the slot for post-hoc add-on
-tests is left empty and marked post-hoc.
+Calibrate protection gates before freezing them: run a zero-training readout probe on the
+baseline (or derive an analytic expectation) so no threshold is frozen that the control
+itself violates. Prefer relative-to-control protections over absolute thresholds; an
+absolute threshold requires its probe or analytic justification recorded in the
+preregistration. Every gate states its direction explicitly (`PROTOCOL.md`).
+
+**Completion criteria**: the template is filled and frozen; protection gates carry a
+calibration basis and a stated direction; the slot for post-hoc add-on tests is left empty
+and marked post-hoc.
 
 ## Phase 4: Run
 
 Finish zero-training diagnostics before spending any training budget. Numerical hygiene:
 see `PROTOCOL.md`.
+
+Protection-gate thresholds were calibrated in Phase 3. A block on an uncalibrated threshold
+the baseline itself violates is a calibration artifact: surface it at the next Branch
+Decision Point with the probe readout — the frozen gate is never relaxed in place.
 
 ## Phase 5: Attribution
 

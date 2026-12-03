@@ -19,6 +19,15 @@ Merge rules (never rewrite unrelated user content):
   present with markers -> leave untouched;
 * ``.gitignore``: append only the missing lines.
 
+Git bootstrap (the workflow needs >=1 commit before the first execution):
+on a non-git target, ``init`` warns and prints the exact bootstrap commands
+(non-destructive default); with ``git_init=True`` it runs ``git init -b
+main`` plus an initial commit of the existing tree honoring ``.gitignore``
+(corpora/features/runs stay untracked; nothing is ever pushed). An existing
+git repository is always kept untouched. When ignore lines are appended to
+a repo whose index already holds matching ``data/`` files, ``init`` warns
+(adding ignores does not unstage indexed files) but never unstages them.
+
 Then optionally provisions ``.venv`` via uv (unless ``no_venv`` or uv is
 missing) and runs ``scripts/validate.py`` in the target, reporting its exit
 code. ``init`` itself succeeds (returns a report) even when the validator
@@ -44,6 +53,11 @@ GITKEEP_DIRS = tuple(d for d in SKELETON_DIRS if d != "runs")
 
 BEGIN_MARKER = "<!-- BEGIN mlstack -->"
 END_MARKER = "<!-- END mlstack -->"
+
+GIT_BOOTSTRAP_COMMIT_MSG = "mlstack init: bootstrap experiment-tree store"
+# Fallback commit identity, used only when git has no user.email configured
+# (passed via -c for the one commit; never written to any git config).
+GIT_FALLBACK_IDENTITY = ("mlstack init", "mlstack-init@localhost")
 
 SKILL_RELPATH = Path("skills") / "experiment-tree-workflow" / "SKILL.md"
 SKILL_HARNESS_DIRS = (".agents", ".claude")
@@ -98,6 +112,9 @@ class InitReport:
     preserved: list[str] = field(default_factory=list)
     overwritten: list[str] = field(default_factory=list)
     gitignore_added: list[str] = field(default_factory=list)
+    gitignore_indexed: list[str] = field(default_factory=list)
+    git: str = ""
+    git_warning: str = ""
     skill_origin: str = ""
     env: str = ""
     validator_code: int | None = None
@@ -188,6 +205,108 @@ def _gitignore(target: Path, seed, report: InitReport) -> None:
         report.created.append(".gitignore")
 
 
+def _git(target: Path, args: list[str], *, input_bytes: bytes | None = None):
+    """Run git in the target; never raises on a missing git binary."""
+    try:
+        return subprocess.run(
+            ["git", *args], cwd=target, input=input_bytes,
+            capture_output=True, env=_child_env(),
+            **({"text": True, "encoding": "utf-8", "errors": "replace"}
+               if input_bytes is None else {}))
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _is_git_repo(target: Path) -> bool | None:
+    """True/False for git-repo presence; None when git is unavailable."""
+    proc = _git(target, ["rev-parse", "--is-inside-work-tree"])
+    if proc is None:
+        return None
+    return proc.returncode == 0 and proc.stdout.strip() == "true"
+
+
+def _indexed_ignored_data(target: Path, report: InitReport) -> None:
+    """Warn-only: indexed data/ files matching newly appended ignore lines.
+
+    Adding ignores does not unstage already-indexed files; detection uses
+    ``git ls-files data/`` + ``git check-ignore --no-index`` (pattern match
+    regardless of index state). Never unstages anything.
+    """
+    if not any(line.startswith("data/") for line in report.gitignore_added):
+        return
+    proc = _git(target, ["ls-files", "-z", "--", "data/"], input_bytes=b"")
+    if proc is None or proc.returncode != 0 or not proc.stdout:
+        return
+    paths = [p for p in proc.stdout.split(b"\0") if p]
+    if not paths:
+        return
+    proc = _git(target, ["check-ignore", "--no-index", "--stdin", "-z"],
+                input_bytes=b"\0".join(paths) + b"\0")
+    if proc is None or proc.returncode not in (0, 1):
+        return
+    matched = sorted(p.decode("utf-8", "replace")
+                     for p in proc.stdout.split(b"\0") if p)
+    if matched:
+        report.gitignore_indexed = matched
+
+
+def _git_bootstrap(target: Path, git_init: bool, report: InitReport) -> None:
+    """Non-git detection + opt-in bootstrap; existing repos kept untouched."""
+    state = _is_git_repo(target)
+    if state is None:
+        report.git = "git not available on PATH; git checks skipped"
+        return
+    if state:
+        report.git = "kept existing git repository (no init, no commit)"
+        _indexed_ignored_data(target, report)
+        return
+    if not git_init:
+        report.git = "not a git repository (nothing initialized)"
+        report.git_warning = (
+            "target is not a git repository; the workflow needs at least one "
+            "commit before the first execution (a Code Snapshot anchors HEAD). "
+            "Either re-run with the opt-in bootstrap:\n"
+            "    mlstack init --git-init\n"
+            "  (git init -b main + initial commit of the existing tree "
+            "honoring .gitignore; never pushes), or run manually:\n"
+            "    git init -b main\n"
+            "    git add -A\n"
+            f'    git commit -m "{GIT_BOOTSTRAP_COMMIT_MSG}"')
+        return
+    proc = _git(target, ["init", "-b", "main"])
+    if proc is None:
+        report.git = "git not available on PATH; --git-init skipped"
+        return
+    if proc.returncode != 0:
+        # Older git without `init -b`: plain init, then point HEAD at main.
+        proc = _git(target, ["init"])
+        if proc is None or proc.returncode != 0:
+            detail = proc.stderr.strip() if proc is not None else "git unavailable"
+            report.git = f"git init failed: {detail}"
+            return
+        _git(target, ["symbolic-ref", "HEAD", "refs/heads/main"])
+    proc = _git(target, ["add", "-A"])
+    if proc is None or proc.returncode != 0:
+        detail = proc.stderr.strip() if proc is not None else "git unavailable"
+        report.git = f"git repo initialized, but git add -A failed: {detail}"
+        return
+    commit = ["commit", "-m", GIT_BOOTSTRAP_COMMIT_MSG]
+    identity = _git(target, ["config", "user.email"])
+    if identity is None or identity.returncode != 0 or not identity.stdout.strip():
+        name, email = GIT_FALLBACK_IDENTITY
+        commit = ["-c", f"user.name={name}", "-c", f"user.email={email}", *commit]
+    proc = _git(target, commit)
+    if proc is None or proc.returncode != 0:
+        detail = proc.stderr.strip() if proc is not None else "git unavailable"
+        report.git = f"git repo initialized, but initial commit failed: {detail}"
+        return
+    sha = _git(target, ["rev-parse", "--short", "HEAD"])
+    sha_text = sha.stdout.strip() if sha is not None and sha.returncode == 0 else "?"
+    report.git = (f"initialized git repo (branch main) + initial commit {sha_text} "
+                  "of the existing tree, honoring .gitignore "
+                  "(corpora/features/runs untracked; nothing pushed)")
+
+
 def _env(target: Path, no_venv: bool, report: InitReport) -> Path | None:
     """Provision .venv via uv; return its python iff created this run."""
     if no_venv:
@@ -237,7 +356,7 @@ def _validate(target: Path, venv_python: Path | None,
 
 
 def init(target: Path | str, *, force: bool = False,
-         no_venv: bool = False) -> InitReport:
+         no_venv: bool = False, git_init: bool = False) -> InitReport:
     """Scaffold (or re-scaffold) an experiment-tree project at ``target``."""
     target = Path(target).resolve()
     target.mkdir(parents=True, exist_ok=True)
@@ -286,6 +405,9 @@ def init(target: Path | str, *, force: bool = False,
                     force, report)
 
     _gitignore(target, seed, report)
+    # Git bootstrap after .gitignore so the initial commit honors ignores,
+    # and before .venv provisioning so the venv never enters the index.
+    _git_bootstrap(target, git_init, report)
     venv_python = _env(target, no_venv, report)
     _validate(target, venv_python, report)
     return report

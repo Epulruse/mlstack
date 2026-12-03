@@ -222,6 +222,117 @@ class ScaffoldTest(unittest.TestCase):
         self.assertEqual(list((self.target / ".venv").iterdir()), [])
 
 
+def _git(root: Path, *args: str):
+    return subprocess.run(["git", *args], cwd=str(root), capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", check=True)
+
+
+class GitBootstrapTest(unittest.TestCase):
+    """F1/F2: non-git detection, opt-in --git-init, indexed-data warning."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.target = Path(tmp.name)
+
+    def init(self, **kwargs) -> scaffold.InitReport:
+        kwargs.setdefault("no_venv", True)
+        return scaffold.init(self.target, **kwargs)
+
+    def make_repo(self):
+        _git(self.target, "init", "-b", "main")
+        _git(self.target, "config", "user.email", "test@example.com")
+        _git(self.target, "config", "user.name", "Test")
+
+    def tracked(self) -> list[str]:
+        return _git(self.target, "ls-files").stdout.splitlines()
+
+    def test_git_init_creates_repo_and_commit_honoring_ignores(self):
+        (self.target / "src").mkdir()
+        (self.target / "src" / "mymodel.py").write_text(
+            "print('user model')\n", encoding="utf-8")
+        (self.target / "data").mkdir()
+        (self.target / "data" / "ratings.csv").write_text(
+            "id,rating\n1,0.5\n", encoding="utf-8")
+        (self.target / "data" / "features.npz").write_bytes(b"features")
+        (self.target / "data" / "corpus.zip").write_bytes(b"corpus")
+        (self.target / "runs" / "old").mkdir(parents=True)
+        (self.target / "runs" / "old" / "metrics.json").write_text(
+            "{}", encoding="utf-8")
+
+        report = self.init(git_init=True)
+
+        self.assertTrue((self.target / ".git").is_dir())
+        self.assertIn("initial commit", report.git)
+        self.assertEqual(report.git_warning, "")
+        self.assertEqual(
+            _git(self.target, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip(),
+            "main")
+        _git(self.target, "rev-parse", "HEAD")  # >=1 commit exists
+        tracked = self.tracked()
+        # Identity files + user code + scaffold committed.
+        for path in ("data/ratings.csv", "src/mymodel.py", ".gitignore",
+                     "protocols/workflow.md"):
+            self.assertIn(path, tracked)
+        # Corpora/features/runs excluded by the kind-aware ignores.
+        for path in ("data/features.npz", "data/corpus.zip",
+                     "runs/old/metrics.json"):
+            self.assertNotIn(path, tracked)
+        # Never pushes: no remote configured, tree fully committed.
+        self.assertEqual(_git(self.target, "remote").stdout.strip(), "")
+        self.assertEqual(_git(self.target, "status", "--porcelain").stdout.strip(), "")
+
+    def test_git_init_second_run_keeps_history(self):
+        self.init(git_init=True)
+        sha = _git(self.target, "rev-parse", "HEAD").stdout.strip()
+        report = self.init(git_init=True)
+        self.assertIn("kept existing", report.git)
+        self.assertEqual(_git(self.target, "rev-parse", "HEAD").stdout.strip(), sha)
+        self.assertEqual(
+            _git(self.target, "rev-list", "--count", "HEAD").stdout.strip(), "1")
+
+    def test_non_git_without_flag_warns_and_does_not_init(self):
+        report = self.init()
+        self.assertFalse((self.target / ".git").exists())
+        self.assertIn("not a git repository", report.git)
+        self.assertIn("git init -b main", report.git_warning)
+        self.assertIn("--git-init", report.git_warning)
+        self.assertIn("git add -A", report.git_warning)
+        self.assertEqual(report.gitignore_indexed, [])
+        self.assertEqual(report.validator_code, 0, report.validator_output)
+
+    def test_git_init_on_existing_repo_keeps_history(self):
+        self.make_repo()
+        (self.target / "README.md").write_text("# proj\n", encoding="utf-8")
+        _git(self.target, "add", "-A")
+        _git(self.target, "commit", "-m", "user commit")
+        sha = _git(self.target, "rev-parse", "HEAD").stdout.strip()
+        report = self.init(git_init=True)
+        self.assertIn("kept existing", report.git)
+        self.assertEqual(_git(self.target, "rev-parse", "HEAD").stdout.strip(), sha)
+        self.assertEqual(
+            _git(self.target, "rev-list", "--count", "HEAD").stdout.strip(), "1")
+        self.assertEqual(report.gitignore_indexed, [])
+
+    def test_indexed_data_files_warn_but_never_unstaged(self):
+        self.make_repo()
+        (self.target / "data").mkdir()
+        (self.target / "data" / "features.npz").write_bytes(b"features")
+        (self.target / "data" / "ratings.csv").write_text(
+            "id,rating\n1,0.5\n", encoding="utf-8")
+        _git(self.target, "add", "-A")
+        _git(self.target, "commit", "-m", "indexed before ignores existed")
+
+        report = self.init()
+
+        self.assertIn("data/**/*.npz", report.gitignore_added)
+        self.assertIn("data/features.npz", report.gitignore_indexed)
+        self.assertNotIn("data/ratings.csv", report.gitignore_indexed)
+        # Warn-only: the file stays tracked and on disk.
+        self.assertIn("data/features.npz", self.tracked())
+        self.assertTrue((self.target / "data" / "features.npz").is_file())
+
+
 class CliTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -254,6 +365,36 @@ class CliTest(unittest.TestCase):
         args = cli._parser().parse_args(["init"])
         self.assertEqual(args.repo, "Epulruse/mlstack")
         self.assertEqual(args.target, ".")
+        self.assertFalse(args.git_init)
+
+    def test_git_init_flag_parses(self):
+        args = cli._parser().parse_args(["init", "--git-init"])
+        self.assertTrue(args.git_init)
+
+    def test_cli_init_git_init_subprocess(self):
+        proc = subprocess.run(
+            [sys.executable, "-m", "mlstack.cli", "init", str(self.target),
+             "--no-venv", "--git-init"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("git: initialized git repo", proc.stdout)
+        self.assertIn("initial commit", proc.stdout)
+        self.assertTrue((self.target / ".git").is_dir())
+        _git(self.target, "rev-parse", "HEAD")  # commit exists
+
+    def test_cli_init_non_git_warning_subprocess(self):
+        proc = subprocess.run(
+            [sys.executable, "-m", "mlstack.cli", "init", str(self.target),
+             "--no-venv"],
+            capture_output=True, text=True, encoding="utf-8",
+            errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("WARNING", proc.stdout)
+        self.assertIn("not a git repository", proc.stdout)
+        self.assertIn("git init -b main", proc.stdout)
+        self.assertIn("mlstack init --git-init", proc.stdout)
+        self.assertFalse((self.target / ".git").exists())
 
     def test_build_dispatch_check(self):
         fake = types.ModuleType("mlstack.build")

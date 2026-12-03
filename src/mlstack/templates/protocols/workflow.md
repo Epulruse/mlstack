@@ -27,7 +27,11 @@ Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md). Use its terms exactly.
   `uvx --from <path-to-mlstack> mlstack init`). In-agent alternative: install the mlstack
   plugin and run `/mlstack-init`. Init is idempotent (adopt-existing or create-new) and never
   touches existing user code; detail in [packaging.md](packaging.md). An already-initialized
-  repo skips straight to the steps below.
+  repo skips straight to the steps below. **Non-git target?** Init warns and prints the
+  bootstrap commands (non-destructive default); `mlstack init --git-init` opts into
+  `git init -b main` + an initial commit of the existing tree honoring `.gitignore`
+  (corpora/features/runs stay untracked; nothing is ever pushed). Existing git repos are
+  kept untouched.
 - Run **every command with cwd = repo root**. Use **repo-relative paths** everywhere. Keep
   **all state in repo files**.
 - The repo ships a `.venv`. On Windows, run helpers from repo root as:
@@ -103,10 +107,13 @@ can point at it before any compute is spent.
 - **Same-config re-runs and seed-only variants are always new nodes** (`parents: [original]`),
   never overwrites. Retrying a failed run is a `debug` child, not a second attempt at the same
   node.
-- **Parents must have executed** (`done`/`failed`/`pruned`); a parent's sequence must be lower
-  than the child's. `parents` asserts **influence provenance, not configuration inheritance** —
-  write the full self-contained config. A prose `derivation` is **mandatory when `parents` is
-  non-empty**.
+- **Parents must have executed** (`done`/`failed`/`pruned`) **by the time the child runs**:
+  the parent-executed check fires when the child is `running` or executed. At proposal time a
+  `planned` child of a `planned` parent is a legal **pending edge** (created-at-proposal); the
+  edge is enforced when the child executes. Parent **existence** is checked at every stage. A
+  parent's sequence must be lower than the child's. `parents` asserts **influence provenance,
+  not configuration inheritance** — write the full self-contained config. A prose `derivation`
+  is **mandatory when `parents` is non-empty**.
 
 **Derived node kind — computed, never stored.** Fixed priority chain (first match wins):
 
@@ -187,9 +194,13 @@ If no Decision exists yet, there is nothing to resume — proceed to **Propose**
   - **Zero schema change:** all of the above lives in the **hypothesis/derivation prose + free
     `hyperparams` + frozen Gates** — no new config fields, validator unchanged
     ([contract.md](contract.md)).
-- State the direction's **pre-registered continuations** in the proposal/config prose — which
-  **Gate** unlocks which follow-on runs (gate-passed seed expansion, external-evaluation
-  unlock) — so the BDP approval covers them.
+- **Pending edges are legal at proposal:** a `planned` child may name a `planned` parent
+  (both created at proposal time); the parent-executed check applies when the child enters
+  `running` / executes, not before.
+- State the direction's **pre-registered continuations** in the proposal/config prose —
+  **name exactly which Gate(s) unlock which follow-on runs** (gate-passed seed expansion,
+  external-evaluation unlock), so the BDP approval covers them and a mixed gate outcome
+  ("shape passed, protection failed") is unambiguous (Gate mechanical binding below).
 - **Surface fingerprint collisions** (advisory — surfaced at the BDP, never refused).
 
 ### 3. Branch Decision Point (human + driving agent; never outsourceable)
@@ -219,14 +230,28 @@ read-only evidence lens; see [viewer.md](viewer.md)).
 - `prune` and `merge` require `confirmed` evidence **or** an explicit recorded `override`
   statement that the human is deciding against the data — **human judgement, not data**.
 - The human may always cross the bar, provided it is recorded.
+- **Deterministic heads are directional-only by design** (`seed_semantics: deterministic`,
+  e.g. an analytic fit): they can never reach `claim: confirmed` — the ≥2 independent `init`
+  replicates + delta>range floor is unreachable by design. Clustered sampling-axis intervals
+  are labelled diagnostics, **not a confirmation route**; such nodes report directional
+  evidence, and confirmation requires genuinely stochastic `init` replicates
+  ([contract.md](contract.md) §2). A `prune`/`merge` resting on deterministic evidence
+  therefore uses the recorded `override` path (human judgement), as the bar already requires.
 
 **The human picks action + targets and grants allowance.** Then:
 
 1. The **recorder writes the Decision** `decisions/dNNN-slug.yaml` (own monotonic sequence, one
    per BDP) with fields: `action` (`extend`/`prune`/`merge`/`stop`), `targets` (node ids),
-   `allowance` (granted runs, positive integer), `evidence` (Comparison id + claim refs),
-   `override` (statement when deciding against the data), `created_at`. **No self-referential
-   sha.**
+   `allowance` (granted runs, positive integer), `evidence`, `override` (statement when
+   deciding against the data), `created_at`. **No self-referential sha.**
+   - **`evidence` entries** are either a **Comparison id** (with claim refs; must resolve), or
+     a mapping **`{kind: human-instruction, text: <the instruction>}`** when the Decision
+     rests on a human instruction rather than a Comparison — the **inaugural BDP pattern**
+     (the first direction comes from the human's instruction; no Comparison exists yet).
+     Human-instruction entries are well-formedness-checked (exact `kind`, non-empty `text`),
+     need no resolution, and never count as `confirmed` evidence. Free prose (basis /
+     direction reasoning) still belongs in the proposal prose and `override`, not in
+     `evidence`.
 2. **git commit** the store state (Decision + new planned nodes + Comparisons + analysis).
    **The commit message references `dNNN`**, so `git log --grep dNNN` anchors Decision→commit.
 
@@ -261,6 +286,14 @@ diagnostics to completion before spending training budget**, and follow the skil
 
 **Reproduction:** `git worktree add --detach <temp dir> <sha>` then `git apply patch.diff`.
 **Never in-place `git checkout`** under a running experiment.
+
+**Entrypoint evolution across nodes.** Prefer a **per-node entrypoint** so later code changes
+never disturb an earlier node's reproduction. A **shared entrypoint must keep
+backward-compatible branches**: every earlier node's anchor sha + `patch.diff` must still
+reproduce its run — e.g. adding a relative-gate branch while preserving the earlier node's
+absolute-gate path (the dogfood precedent). Evolving a shared entrypoint in place without
+preserving the old path breaks safe reproduction ([store.md](store.md)); when in doubt, fork
+the entrypoint for the new node.
 
 ### 5. Record (recorder; hand-written text, no load→dump)
 
@@ -339,13 +372,26 @@ the human at a BDP — explain the situation and ask; never resolve them autonom
 - Allowance is attached **per Decision**; there is **no global budget**.
 - **Remaining allowance is derived, never stored**: granted `allowance` − executed nodes
   referencing that Decision (the node's `decision` ref).
+- **Per-Decision accounting, not a round-level pool.** "Remaining allowance" always refers to
+  the **current authorization** (the latest Decision). A superseded Decision's unused
+  remainder **stays history** — it is not re-authorizable and never carries over; spending it
+  again takes a **new BDP and a new Decision** granting fresh allowance. A round-level picture
+  (total runs spent this session) is presentation only, never a second budget authority.
 - **Allowance accounting (executed ≤ granted) is a blocking write-time check.**
 
 ## Gate mechanical binding
 
 - The entrypoint evaluates the **Gate** and records `gate.*`; the loop reads `gate.*`.
+- **Name the unlock gates explicitly.** The pre-registration must state, **per continuation,
+  exactly which gate(s) unlock it** (e.g. "seed expansion unlocks iff `gate.shape` = 1 **and**
+  `gate.protection` = 1"), so a mixed outcome ("shape passed but protection failed") is
+  unambiguous. Protection gates are pre-registered **with a direction**; where the control
+  itself may violate an absolute threshold, state the gate **relative to the control**
+  (recipe: [`contract.md`](contract.md) §8; methodology-side guidance:
+  `experiment-methodology`, when installed).
 - A **failed gate mechanically blocks the branch's pre-registered continuation** (further seeds
-  / external-evaluation unlock) and **forces a BDP**. You **may not pass it autonomously**.
+  / external-evaluation unlock) and **forces a BDP** — **any** failed gate blocks, regardless
+  of which gates the continuation named. You **may not pass it autonomously**.
 - **Override** = a human decision recorded in the Decision.
 - **Continuing past a failed gate means a new node + a new pre-registered gate — never a relaxed
   one.** A threshold is never relaxed afterwards to keep a result.
