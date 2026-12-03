@@ -96,6 +96,14 @@ Cross-model comparisons with different input supports do not support single-fact
 Stage comparisons within the same frozen model are the clean localization. Stages of
 different dimensionality sharing one regularization grid does not mean equal capacity.
 
+**Head-family changes require a calibration probe.** When the readout head family changes
+(e.g. analytic Ridge → stochastic MLP), "capacity/budget matched" is not operationalizable by
+inspection: an MLP's effective capacity under weight decay + early stopping is not comparable
+to a Ridge penalty coefficient by reading the config. Before freezing such a change, run a
+cheap **validation-only** regularization/trajectory calibration probe (never the test set) and
+record the chosen setting and its validation evidence in the preregistration. The probe is
+calibration diagnostics, not an experiment node.
+
 ## Numerical hygiene
 
 These are pitfalls the environment will not volunteer.
@@ -125,6 +133,12 @@ evaluation.
 Independently refit the readout, reconstruct selected parameters and predictions,
 independently recompute interval coordinates, cross-check stratified intervals with an
 independent counting method. Write conclusions only after verification passes.
+
+**Smoke-test scope**
+A reduced-budget smoke test validates the contract surface only — I/O, output shapes, gate
+plumbing. It does not reveal full-training dynamics: early-stopping and overfitting behavior
+at the real budget are invisible in it. Before freezing a training design, check a validation
+trajectory (or a cheap full-budget dry run); a smoke pass is not dynamics evidence.
 
 ## Exposure and post-hoc
 
@@ -180,7 +194,7 @@ Primary readouts/comparison forms: <each readout → null, difference/ratio/boun
 Caliber:             <existence | deployment>   Deployment target: <point estimation | ranking | scale>
 Split:               <independent-unit definition, level ≥ target unit>
 Power:               <assumption grid → half-width | can ranking be claimed>
-Support matching:    <input/layers/readout/regularization/split/numerics, item by item>
+Support matching:    <input/layers/readout/regularization/split/numerics, item by item | head-family change → val-only calibration probe: chosen setting + val evidence>
 Gates and priority:  <each gate → threshold, direction, calibration basis (probe / analytic / relative-to-control) | frozen>
 Extension/stopping:  <frozen>
 Post-hoc slot:       <leave empty, mark post-hoc>

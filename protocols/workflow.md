@@ -392,6 +392,10 @@ the human at a BDP — explain the situation and ask; never resolve them autonom
 - A **failed gate mechanically blocks the branch's pre-registered continuation** (further seeds
   / external-evaluation unlock) and **forces a BDP** — **any** failed gate blocks, regardless
   of which gates the continuation named. You **may not pass it autonomously**.
+- **Seed-only replicate continuations are not exempt from gate binding** — a failed gate on
+  the base node blocks its pre-registered **Replication** continuations too, and proceeding
+  requires a human override **Decision** at a **Branch Decision Point** (the strict rule is
+  deliberately upheld over a proposed seed-only exemption).
 - **Override** = a human decision recorded in the Decision.
 - **Continuing past a failed gate means a new node + a new pre-registered gate — never a relaxed
   one.** A threshold is never relaxed afterwards to keep a result.

@@ -104,14 +104,23 @@ itself violates. Prefer relative-to-control protections over absolute thresholds
 absolute threshold requires its probe or analytic justification recorded in the
 preregistration. Every gate states its direction explicitly (`PROTOCOL.md`).
 
+When the head family changes (e.g. analytic Ridge → stochastic MLP), capacity/budget matching
+is not operationalizable by inspection — effective capacity under weight decay + early
+stopping is not comparable to an analytic penalty by reading the config. Before freezing the
+change, run a cheap validation-only regularization/trajectory calibration probe (never the
+test set) and record the chosen setting and its validation evidence in the preregistration
+(`PROTOCOL.md`). The probe is calibration diagnostics, not an experiment node.
+
 **Completion criteria**: the template is filled and frozen; protection gates carry a
-calibration basis and a stated direction; the slot for post-hoc add-on tests is left empty
-and marked post-hoc.
+calibration basis and a stated direction; a head-family change carries its validation-only
+calibration probe (chosen setting + val evidence); the slot for post-hoc add-on tests is left
+empty and marked post-hoc.
 
 ## Phase 4: Run
 
 Finish zero-training diagnostics before spending any training budget. Numerical hygiene:
-see `PROTOCOL.md`.
+see `PROTOCOL.md`. A reduced-budget smoke test validates the contract surface only (I/O,
+shapes, gate plumbing) — not full-training dynamics; a smoke pass is not dynamics evidence.
 
 Protection-gate thresholds were calibrated in Phase 3. A block on an uncalibrated threshold
 the baseline itself violates is a calibration artifact: surface it at the next Branch
