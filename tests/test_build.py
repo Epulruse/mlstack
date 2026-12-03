@@ -209,10 +209,10 @@ class BuildTests(unittest.TestCase):
         src = ROOT / "src" / "mlstack" / "templates" / "skills" / "multi-model-consult"
         dest = ROOT / "skills" / "multi-model-consult"
         src_files = {
-            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()
+            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file() and "__pycache__" not in f.parts
         }
         dest_files = {
-            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file()
+            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() and "__pycache__" not in f.parts
         }
         self.assertEqual(src_files, dest_files)
         self.assertEqual(src_files, set(CONSULT_BUNDLE_FILES))
@@ -228,10 +228,10 @@ class BuildTests(unittest.TestCase):
         src = ROOT / "src" / "mlstack" / "templates" / "skills" / "experiment-methodology"
         dest = ROOT / "skills" / "experiment-methodology"
         src_files = {
-            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()
+            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file() and "__pycache__" not in f.parts
         }
         dest_files = {
-            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file()
+            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() and "__pycache__" not in f.parts
         }
         self.assertEqual(src_files, dest_files)
         self.assertEqual(src_files, set(METHODOLOGY_BUNDLE_FILES))
@@ -247,10 +247,10 @@ class BuildTests(unittest.TestCase):
         src = ROOT / "src" / "mlstack" / "templates" / "skills" / "experiment-methodology"
         dest = ROOT / "protocols" / "methodology"
         src_files = {
-            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()
+            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file() and "__pycache__" not in f.parts
         }
         dest_files = {
-            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file()
+            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() and "__pycache__" not in f.parts
         }
         self.assertEqual(src_files, dest_files)
         self.assertEqual(src_files, set(METHODOLOGY_BUNDLE_FILES))
