@@ -1,0 +1,234 @@
+# PROTOCOL
+
+The machinery of preregistration, execution hygiene, and write-back. Phase 3 freezes,
+Phase 4 executes, Phase 6 archives.
+
+Readout-side artifacts and comparison forms live in `NULLS.md`; priors and controls in
+`PRIORS.md`. This file is generic; the project's threshold values and unit hierarchy live in
+`PROJECT.md`.
+
+---
+
+## Estimand
+
+State clearly what is being estimated before talking about numbers. Four questions:
+
+- **Target population**: which new units the inference must cover (new individuals / new
+  groups / new sites / new time periods / within the known library)
+- **Target unit**: over which unit the effect is averaged
+- **Target effect**: mean difference / MSE difference / ranking increment / calibration
+  error / coverage
+- **Conditioning**: unconditional, or conditioned on some subset
+
+Rules:
+
+- The clustering level must not be below the target-unit level. Clustering by individual
+  does not authorize inference about new groups outside the observed ones.
+- When the clustering level is below the target unit, narrow the inference scope to the
+  level the clustering supports and write it into the conclusion's boundaries.
+- Data often has several nesting levels (individual, group, site, time, annotator). The
+  target unit determines the clustering level, not the reverse.
+- Conditioning on the outcome variable (grouping by ground truth, grouping by error)
+  introduces a selection artifact; take the corresponding entry from `NULLS.md`.
+- The same candidate can have effects of different signs under different estimands. Reports
+  bind to the estimand; never write them detached from it.
+
+## Caliber: existence vs deployment
+
+The two question types get separate proposals and their own criteria.
+
+**Existence**: "Does this information or this increment exist?"
+Criteria = isolated-control increment + comparison-form result + clustered interval.
+Aggregate worsening is allowed.
+
+**Deployment**: "Can this candidate go live safely?"
+Criteria = the preregistered protection gates, held jointly for the population, subgroups,
+and other tasks.
+
+When existence holds but deployment has not passed, switch to a read-only recheck: freeze
+both predictions, run a calibration decomposition, and see whether the centering and ranking
+gains survive calibration. Zero training cost.
+
+This path is especially worth taking when the improvement lands on the side calibration
+cannot create.
+
+## Declare the deployment target first
+
+The deployment target decides which dimension you are allowed to trade off:
+
+- **Point estimation**: MSE/RMSE; accept conditional-mean shrinkage.
+- **Retrieval or ranking**: monotone rescaling is completely inert; only order matters.
+- **External-scale annotation**: define the scale first and validate calibration and
+  interpretability; variance matching is only one possible target.
+
+Report rank correlation alongside: monotone calibration does not change order, and
+ranking-type metrics are a cleaner readout of discrimination information.
+
+## Unit isolation
+
+An admission gate, in force before any new latent vector is extracted.
+
+Effective sample size = number of independent units. Intervals cluster by independent unit.
+Repeated observations, multiple windows of the same individual, and multiple records of the
+same group are not independent replicate confirmations.
+
+Under the same material, same model, same seed, the difference between a random split and a
+target-unit-isolated split is the leakage share. The two splits differ only in the isolation
+method; everything else is aligned item by item.
+
+## Clustered power
+
+Ranking waits for the interval to speak. Compute the half-width first, then decide whether a
+ranking claim is allowed.
+
+Assumption grid: logs per unit, disagreement rate, ICC. The grid must cover the realistic
+range; reporting only the favorable cell is post-hoc selection.
+
+When the interval crosses zero, report direction only. Small-sample results serve as
+directional corroboration; do not treat them as equal to large-sample controls.
+
+## Support and budget matching
+
+Align item by item before subtracting: input support, layers and structure, readout capacity,
+regularization grid, split, target caliber, numerical settings.
+
+Cross-model comparisons with different input supports do not support single-factor causality.
+Stage comparisons within the same frozen model are the clean localization. Stages of
+different dimensionality sharing one regularization grid does not mean equal capacity.
+
+## Numerical hygiene
+
+These are pitfalls the environment will not volunteer.
+
+**Batch-size determinism**
+The same input can produce non-zero coordinate differences under different batch sizes, even
+after disabling low-precision matrix multiplication. For formal extraction, fix the batch
+size and record it; never mix batch sizes. Multiple batch sizes are only for quantifying
+sensitivity — a relaxed tolerance is not value-by-value identity.
+
+**Short inputs and boundary padding**
+Frameworks may repeat or pad inputs shorter than the required length. Verify this behavior
+independently. A padded input is not an independent short context; do not claim short-window
+conclusions from it.
+
+**Weight loading**
+Load all required keys strictly, explicitly exclude irrelevant keys, and let a missing load
+fail loudly. Key renames across versions get an explicit name mapping, and verify the tensors
+are unchanged.
+
+**Hashes and replay**
+Source revision, weight hashes, checksum recomputation after download, cache and array
+hashes, replay of the original inputs under deterministic settings. Freeze all of it before
+evaluation.
+
+**Independent verification**
+Independently refit the readout, reconstruct selected parameters and predictions,
+independently recompute interval coordinates, cross-check stratified intervals with an
+independent counting method. Write conclusions only after verification passes.
+
+## Exposure and post-hoc
+
+Historical validation and test sets exposed multiple times do not count as fresh external
+confirmation.
+
+Mark post-hoc add-on tests explicitly as post-hoc and preregister them for the next cycle.
+External results serve as directional reports only; never back-select candidates, layers,
+thresholds, or checkpoints from them. An add-on test registered after seeing the main
+analysis must say plainly that it is an add-on.
+
+Isolation levels likewise are never upgraded post-hoc. To upgrade, preregister again.
+
+## Preregistration template
+
+Fill in and freeze before seeing any result.
+
+```
+Candidate:           <name>
+Estimand:
+  Target population: <new individuals | new groups | new sites | new time periods | within the known library>
+  Target unit:       <...>
+  Target effect:     <mean difference | MSE difference | ranking increment | calibration error>
+  Conditioning:      <unconditional | outcome subset (take the selection entry from NULLS.md)>
+  Inference scope:   <which level the clustering supports>
+Gap:                 <prior | tested in this task? | pipeline already satisfies?>
+Channel/strength:    <soft → hard | rationale>
+Implicit audit:      <which invariances the current architecture asserts that I never chose>
+Isolation control:   <design>
+Isolation level:     <strict | partial | exploratory>
+Co-changes:          <list item by item when partial isolation>
+Dimensions/protection surface: <this task's dimension set | dimensions that must be reported alongside>
+Primary readouts/comparison forms: <each readout → null, difference/ratio/bound/position/increment, direction>
+Caliber:             <existence | deployment>   Deployment target: <point estimation | ranking | scale>
+Split:               <independent-unit definition, level ≥ target unit>
+Power:               <assumption grid → half-width | can ranking be claimed>
+Support matching:    <input/layers/readout/regularization/split/numerics, item by item>
+Gates and priority:  <frozen>
+Extension/stopping:  <frozen>
+Post-hoc slot:       <leave empty, mark post-hoc>
+```
+
+## Attribution report format
+
+```
+Estimand:          <population | unit | effect | conditioning>
+Dimension:         <which dimension it lands on>
+Readout:           <value> [interval]
+Null:              <value/relation/distribution/control | assumptions it depends on>
+Comparison form:   <difference | ratio | bound | position | increment>
+Result:            <quantity computed by that form> [interval]
+Control increment: <candidate − control> [interval]
+Isolation level:   <strict | partial | exploratory>
+Claim:             <the part jointly supported by all four>
+Boundaries:        <post-hoc? power? support mismatch? exposure? inference scope?>
+```
+
+The claim's scope is the intersection of the four: comparison-form result, control increment,
+isolation level, dimension. When any of them crosses zero or is downgraded, write direction
+and conditions — do not write a fix.
+
+Report the protection surface alongside; an absent protection surface counts as not
+evaluated, not as not degraded.
+
+## Conclusion ledger entry format
+
+```
+<number> | <one-sentence conclusion>
+Confidence: high | medium | low | undetermined
+Estimand:   <population | unit | effect | conditioning>
+Evidence:   <numbers + intervals + links>
+Boundaries: <narrowed to where | non-single-factor? | what is not guaranteed>
+Direction:  <this cycle strengthened X | weakened Y>
+```
+
+Confidence attaches only to that statement and its boundaries, not to universal validity.
+High = sufficient direct verification; medium = local evidence supports it, generalization
+limited; low = preliminary signal; undetermined = cause not identified.
+
+When revising an entry, write strengthening and weakening separately. New conclusions keep
+historical counter-examples; they constrain the new conclusion's scope of applicability.
+
+**Effect-size history entries** add two fields:
+
+```
+Supersedes:     <identifier of the previous ladder version>
+Frontier state: <representation/data scale/target caliber changed? | re-estimate needed?>
+```
+
+## Branch continuation
+
+- Same-type search for 2–3 consecutive cycles with effect size ≤ noise and mostly crossing
+  zero → downgrade to read-only; stop the same-type search.
+- Existence holds, deployment not passed → read-only revival; preregister, then run the
+  calibration decomposition.
+- Insufficient power → report direction only; wait for the interval.
+- Readout already at its analytic optimum → take the analytic solution directly; give the
+  compute to channels with bigger gaps.
+- Clustering level below the target unit → narrow the inference scope, or add a holdout at
+  that level.
+
+---
+
+File split: `SKILL.md` = phases + completion criteria; `PRIORS.md` = what to inject + matched
+controls; `NULLS.md` = what to subtract from a readout + how to compare; `PROTOCOL.md` = when
+to freeze, how to compute intervals, how to write back. All project facts live in
+`PROJECT.md`; this bundle carries no project numbers, cases, or ids.

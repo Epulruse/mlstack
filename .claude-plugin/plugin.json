@@ -9,6 +9,7 @@
   "skills": [
     "./skills/experiment-tree-workflow",
     "./skills/mlstack-init",
-    "./skills/multi-model-consult"
+    "./skills/multi-model-consult",
+    "./skills/experiment-methodology"
   ]
 }

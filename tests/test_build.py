@@ -62,9 +62,11 @@ VERSIONED_MANIFESTS = (
     ".antigravity-plugin/plugin.json",
 )
 CONSULT_BUNDLE_FILES = ("SKILL.md", "scripts/consult.py")
+METHODOLOGY_BUNDLE_FILES = ("SKILL.md", "PRIORS.md", "NULLS.md", "PROTOCOL.md")
 EXPECTED_OUTPUTS = (
     ["skills/experiment-tree-workflow/SKILL.md", "skills/mlstack-init/SKILL.md"]
     + [f"skills/multi-model-consult/{n}" for n in CONSULT_BUNDLE_FILES]
+    + [f"skills/experiment-methodology/{n}" for n in METHODOLOGY_BUNDLE_FILES]
     + [f"skills/experiment-tree-workflow/protocols/{n}" for n in PROTOCOL_DOCS]
     + [f"skills/experiment-tree-workflow/scripts/{n}" for n in HELPER_SCRIPTS]
     + [f"protocols/{n}" for n in PROTOCOL_DOCS]
@@ -132,6 +134,19 @@ class BuildTests(unittest.TestCase):
             extra.unlink()
         self.assertEqual(build.run(["--check"]), 0)
 
+    def test_check_detects_drift_in_methodology_bundle(self):
+        target = ROOT / "skills" / "experiment-methodology" / "PRIORS.md"
+        original = target.read_bytes()
+        extra = ROOT / "skills" / "experiment-methodology" / "_drift.md"
+        try:
+            target.write_bytes(original + b"\n<!-- drift -->\n")
+            extra.write_text("drift\n", encoding="utf-8")
+            self.assertEqual(build.run(["--check"]), 1)
+        finally:
+            target.write_bytes(original)
+            extra.unlink()
+        self.assertEqual(build.run(["--check"]), 0)
+
     def test_manifest_versions_match_pyproject(self):
         pyproject = ROOT / "pyproject.toml"
         if pyproject.is_file():
@@ -181,6 +196,25 @@ class BuildTests(unittest.TestCase):
         }
         self.assertEqual(src_files, dest_files)
         self.assertEqual(src_files, set(CONSULT_BUNDLE_FILES))
+        for rel in sorted(src_files):
+            self.assertEqual(
+                (dest / rel).read_bytes(), (src / rel).read_bytes(), rel
+            )
+
+    def test_methodology_bundle_copied_verbatim(self):
+        # experiment-methodology: templates/skills/<name>/ -> skills/<name>/,
+        # self-contained (SKILL.md + PRIORS.md + NULLS.md + PROTOCOL.md),
+        # every file byte-identical, no extras, nothing missing.
+        src = ROOT / "src" / "mlstack" / "templates" / "skills" / "experiment-methodology"
+        dest = ROOT / "skills" / "experiment-methodology"
+        src_files = {
+            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file()
+        }
+        dest_files = {
+            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file()
+        }
+        self.assertEqual(src_files, dest_files)
+        self.assertEqual(src_files, set(METHODOLOGY_BUNDLE_FILES))
         for rel in sorted(src_files):
             self.assertEqual(
                 (dest / rel).read_bytes(), (src / rel).read_bytes(), rel
@@ -251,11 +285,11 @@ class BuildTests(unittest.TestCase):
             plugin["skills"],
             [f"./skills/{name}" for name in build.SKILL_DIRS],
         )
-        # Explicit array must cover all three shipped bundles.
+        # Explicit array must cover all four shipped bundles.
         self.assertEqual(
             plugin["skills"],
             ["./skills/experiment-tree-workflow", "./skills/mlstack-init",
-             "./skills/multi-model-consult"],
+             "./skills/multi-model-consult", "./skills/experiment-methodology"],
         )
         marketplace = json.loads(
             (ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")

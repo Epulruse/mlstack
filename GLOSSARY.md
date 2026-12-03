@@ -44,6 +44,26 @@ _Avoid_: secondary metric, auxiliary metric
 What a reported spread or interval actually varies: the test items sampled, the training initialization, or the data subset selected. An interval speaks only for its own axis — a sampling interval is not evidence about seed variance, and a seed spread is not evidence about the population.
 _Avoid_: error bar, confidence
 
+**Estimand**:
+What an experiment's conclusion is actually about: the target population, the target unit, the target effect, and how it is conditioned. Declared before any result is seen; a conclusion speaks only for its Estimand. Clustering below the target unit narrows the claim to the level the clustering supports.
+_Avoid_: metric, outcome measure
+
+**Isolation Level**:
+The declared strength of an experiment's controls, fixed before running: strict isolation (single factor, capacity and budget matched) licenses attribution to that factor; partial isolation (known co-changes, listed) licenses only a combined-intervention claim; exploratory (mechanism not isolable) licenses only a worth-continuing judgement. It bounds the claim, never whether the run may happen, and is never upgraded after seeing results — an upgrade is a new preregistration.
+_Avoid_: control group, ablation
+
+**Comparison Form**:
+How a main readout is compared against its **Null**: difference, ratio, bound, position in a null distribution, or increment over a matched control — one form per readout, declared with its direction before running. Difference is used only when the difference itself has a clear statistical meaning.
+_Avoid_: metric delta, improvement
+
+**Null**:
+The diagnostic reference readout: what an ideal model or a no-effect model reads under the same caliber — a number, a relation, a distribution, or a matched control. Every main readout is interpreted against one; a Null every candidate beats is correct and useless. A Null's assumptions are stated, and it must discriminate between candidates.
+_Avoid_: baseline, zero
+
+**Protection Surface**:
+A dimension a candidate is most likely to damage, declared alongside the dimension set before running and reported with every claim. Improvement on one dimension is never evidence that another has not degraded; an unreported protection surface is unevaluated, not un-degraded.
+_Avoid_: side effect, regression
+
 **Data Identity**:
 The machine-comparable declaration of what an **Experiment Node** scored and how: corpus/feature content, rating files, split/holdout assignments, and evaluation protocol, named by a **Dataset Version**. Two nodes share a **Comparable Set** only if their Data Identities match; a mismatch is declared, never refused. Support/roster is enforced by the experiment, not stored as identity.
 _Avoid_: data hash, dataset path
@@ -85,7 +105,7 @@ A named unit of work in the workflow loop — proposer, executor, analyst, recor
 _Avoid_: hat, mode
 
 **Conclusion**:
-An optional entry in a project-level knowledge ledger: a numbered statement carrying a confidence grade and evidence links to **Experiment Nodes**, **Comparisons**, and **Decisions**. Append-only — a new conclusion may not erase a historical counter-example, and re-grading an old conclusion is recorded as a new entry, never an edit. It accumulates domain knowledge, distinct from a **Decision** (the human's branch choice) and a **Comparison** (the evidence).
+An optional entry in a project-level knowledge ledger: a numbered statement carrying a confidence grade, its boundaries, its **Estimand**, and evidence links to **Experiment Nodes**, **Comparisons**, and **Decisions**. A correction states separately which earlier conclusions it strengthens and which it weakens. Append-only — a new conclusion may not erase a historical counter-example, and re-grading an old conclusion is recorded as a new entry, never an edit. It accumulates domain knowledge, distinct from a **Decision** (the human's branch choice) and a **Comparison** (the evidence).
 _Avoid_: decision, verdict
 
 **Viewer**:

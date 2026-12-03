@@ -1,3 +1,4 @@
+<!-- BEGIN mlstack -->
 # mlstack — Experiment Tree Workflow
 
 Personal ML research workflow: an agent explores an experiment space recorded as an experiment lineage DAG (the Experiment Tree); the human steers direction at Branch Decision Points.
@@ -9,3 +10,4 @@ Initialized/maintained via the mlstack plugin: `uvx --from git+https://github.co
 - Protocol docs: [`protocols/`](protocols/) — workflow, store, contract, viewer, packaging.
 - Vocabulary authority: [`GLOSSARY.md`](GLOSSARY.md).
 - Design spec & planning provenance (upstream): [github.com/Epulruse/mlstack](https://github.com/Epulruse/mlstack) — `.scratch/experiment-tree-workflow/spec.md`.
+<!-- END mlstack -->

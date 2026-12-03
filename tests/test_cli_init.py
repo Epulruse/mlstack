@@ -22,7 +22,7 @@ from mlstack import cli, scaffold
 PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md",
                  "packaging.md")
 SCRIPT_FILES = ("validate.py", "viewer.py", "viewer_i18n.py")
-SEED_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
+SEED_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md", "PROJECT.md")
 
 
 def snapshot(root: Path) -> dict[str, bytes]:
@@ -87,6 +87,41 @@ class ScaffoldTest(unittest.TestCase):
         self.assertEqual(report.overwritten, [])
         self.assertEqual(report.preserved, [])
         self.assertEqual(report.gitignore_added, [])
+
+    # -- PROJECT.md (project-facts template) ---------------------------------
+
+    def test_project_md_scaffolded_in_empty_dir(self):
+        report = self.init()
+        deployed = self.target / "PROJECT.md"
+        self.assertTrue(deployed.is_file())
+        self.assertEqual(
+            deployed.read_bytes(),
+            (scaffold.templates_root() / "seed" / "PROJECT.md").read_bytes())
+        self.assertIn("PROJECT.md", report.created)
+
+    def test_project_md_preserved_when_differing(self):
+        user_facts = "# PROJECT.md\n\nRecorded effect-size history.\n"
+        (self.target / "PROJECT.md").write_text(user_facts, encoding="utf-8")
+        report = self.init()
+        self.assertIn("PROJECT.md", report.preserved)
+        self.assertEqual(
+            (self.target / "PROJECT.md").read_text(encoding="utf-8"),
+            user_facts)
+        # --force is the only way to overwrite user-recorded facts.
+        report = self.init(force=True)
+        self.assertIn("PROJECT.md", report.overwritten)
+        self.assertEqual(
+            (self.target / "PROJECT.md").read_bytes(),
+            (scaffold.templates_root() / "seed" / "PROJECT.md").read_bytes())
+
+    def test_project_md_idempotent_second_run(self):
+        self.init()
+        before = snapshot(self.target)
+        report = self.init()
+        self.assertEqual(snapshot(self.target), before)
+        self.assertIn("PROJECT.md", report.skipped)
+        self.assertNotIn("PROJECT.md", report.created)
+        self.assertNotIn("PROJECT.md", report.preserved)
 
     # -- adopt-existing-repo ------------------------------------------------
 

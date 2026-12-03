@@ -314,6 +314,10 @@ Write a **Comparison** `verdict` as:
 - Its `derivation` (mandatory when `parents` is non-empty, `store.md`) must say **which parent reading it builds on**.
 - Both are **prose; no structured `evidence` field** — copying values into the frozen config would create a second authority and validate transcription, not reasoning. The human can reject an unsupported hypothesis before compute is spent.
 
+### Methodology preregistration & attribution (plugin-level, when available)
+
+When the `experiment-methodology` skill is installed, the hypothesis/derivation prose carries the **preregistration** per the skill's `PROTOCOL.md` template — **Estimand**, **Isolation Level** + listed co-changes, dimensions + **Protection Surfaces**, and the **Comparison Form** per main readout — frozen before any result is seen; verdict prose follows its Phase 5 attribution format (dimension + comparison-form result + control increment + isolation level; protection surfaces reported). This is **prose discipline only: no new schema fields, and the validator checklist is unchanged**. Without the skill, the norms in this section stand alone (substrate guarantee).
+
 ### Evidence floor & Uncertainty Axes
 
 - The mandatory floor is **every sample value listed + mean + range(min–max)**.

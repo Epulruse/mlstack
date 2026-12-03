@@ -10,10 +10,12 @@ Outputs (generated — never hand-edit):
   (a) skills/experiment-tree-workflow/ — self-contained plugin skill bundle:
       SKILL.md + protocols/ + scripts/ copied verbatim from templates (Codex
       drops symlinks on install; the bundle references nothing outside itself).
-  (b) skills/mlstack-init/SKILL.md and skills/multi-model-consult/ — skill
-      templates come in two forms: flat templates/skills/<name>.SKILL.md, or
-      directory-form templates/skills/<name>/ (SKILL.md + scripts/ ...),
-      copied verbatim as a self-contained bundle.
+  (b) skills/mlstack-init/SKILL.md, skills/multi-model-consult/, and
+      skills/experiment-methodology/ — skill templates come in two forms: flat
+      templates/skills/<name>.SKILL.md, or directory-form
+      templates/skills/<name>/ (SKILL.md + supporting files such as scripts/,
+      PRIORS.md, NULLS.md, PROTOCOL.md), copied verbatim as a self-contained
+      bundle.
   (c) Root dogfood instance: protocols/, scripts/{validate,viewer,viewer_i18n}.py,
       AGENTS.md, CLAUDE.md, GLOSSARY.md (from templates/seed), and the two thin
       project skill copies (.agents/skills/... and .claude/skills/..., from
@@ -54,7 +56,8 @@ KEYWORDS = [
 AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 
-SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult")
+SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult",
+              "experiment-methodology")
 ROOT_SCRIPTS = ("validate.py", "viewer.py", "viewer_i18n.py")
 SEED_ROOT_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
 PROJECT_SKILL_COPIES = (

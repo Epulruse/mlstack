@@ -6,7 +6,7 @@ Deploys the canonical templates (package data, resolved via
 * store skeleton dirs (``experiments/ comparisons/ decisions/ datasets/
   src/ data/ runs/``; ``.gitkeep`` in the committed ones, ``runs/`` is
   gitignored),
-* seed files (``AGENTS.md``, ``CLAUDE.md``, ``GLOSSARY.md``),
+* seed files (``AGENTS.md``, ``CLAUDE.md``, ``GLOSSARY.md``, ``PROJECT.md``),
 * ``protocols/`` and ``scripts/`` documents,
 * thin project skill copies under ``.agents/skills/`` and ``.claude/skills/``.
 
@@ -135,8 +135,13 @@ def _copy_bytes(data: bytes, dest: Path, label: str, force: bool,
 
 def _agents_md(target: Path, seed, report: InitReport) -> None:
     seed_text = (seed / "AGENTS.md").read_text(encoding="utf-8")
-    block = (BEGIN_MARKER + "\n" + seed_text.rstrip("\n") + "\n"
-             + END_MARKER + "\n")
+    if BEGIN_MARKER in seed_text:
+        # Seed already carries the marker block (build-owned roots use it
+        # verbatim); never double-wrap.
+        block = seed_text if seed_text.endswith("\n") else seed_text + "\n"
+    else:
+        block = (BEGIN_MARKER + "\n" + seed_text.rstrip("\n") + "\n"
+                 + END_MARKER + "\n")
     path = target / "AGENTS.md"
     if not path.exists():
         path.write_text(block, encoding="utf-8")
@@ -250,8 +255,10 @@ def init(target: Path | str, *, force: bool = False,
         _copy_bytes(b"", target / dirname / ".gitkeep",
                     f"{dirname}/.gitkeep", force, report)
 
-    # Seed files (AGENTS.md gets marker-block merge semantics).
-    for name in ("CLAUDE.md", "GLOSSARY.md"):
+    # Seed files (AGENTS.md gets marker-block merge semantics). PROJECT.md is
+    # the empty project-facts template: identical -> skip, differing -> preserve
+    # (overwrite only with force), so user-recorded facts are never touched.
+    for name in ("CLAUDE.md", "GLOSSARY.md", "PROJECT.md"):
         _copy_bytes((seed / name).read_bytes(), target / name, name,
                     force, report)
     _agents_md(target, seed, report)
