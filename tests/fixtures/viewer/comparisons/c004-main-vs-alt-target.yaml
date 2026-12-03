@@ -1,0 +1,17 @@
+# Comparison — agent-authored, non-edge record.
+id: c004-main-vs-alt-target
+title: "Main-target-tuned vs alternate-target-tuned head"
+nodes: [n002-context-features, n009-alt-axis]
+question: |
+  Which head is better?
+# sample = the node ids actually counted. Membership is a judgement, so it is
+# recorded; all arithmetic below stays DERIVED from those node records.
+sample:
+  n002-context-features: [n002-context-features]
+  n009-alt-axis: [n009-alt-axis]
+claim: unconfirmed
+verdict: |
+  DIFFERENT PRIMARY DECLARATIONS: n002 ranks holdout.rmse, n009 ranks holdout.alt_rmse. Equal keys still align, so both readings are shown side by side: main target 0.8123 vs 0.8210, alternate target 0.9902 vs 0.9188. NO single-axis 'X is better' verdict is issued — the question as posed is not answerable on one axis. Same data identity.
+decision: |
+  keep comparing — human kept the main-target axis as the project's ranking axis and parked the alternate target as a diagnostic branch.
+created_at: 2026-11-28T14:00:00Z

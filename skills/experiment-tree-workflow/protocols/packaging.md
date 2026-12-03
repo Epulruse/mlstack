@@ -1,6 +1,6 @@
 # Packaging — Protocol Substrate, plugin distribution, environment & command conventions
 
-> Source: spec §2 (Protocol substrate & packaging), resolved tickets [09 — Protocol substrate & packaging format](../.scratch/experiment-tree-workflow/issues/09-protocol-substrate.md) + [01 — Cross-harness agent workflow portability](../.scratch/experiment-tree-workflow/issues/01-cross-harness-portability.md). **Plugin direction: user decision 2026-12-02** ([decision record](../.scratch/plugin-packaging-research/decision.md)) — supersedes ticket 09's "no plugin packaging" ruling only; everything else 09 settled stands. Research assets: [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md), [mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md), [pstack.md](../.scratch/plugin-packaging-research/pstack.md). Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md) — terms are used exactly as defined there. Sibling docs: [workflow.md](workflow.md), [store.md](store.md), [contract.md](contract.md), [viewer.md](viewer.md).
+> Source: spec §2 (Protocol substrate & packaging), resolved decision tickets 09 (Protocol substrate & packaging format) + 01 (Cross-harness agent workflow portability) — internal provenance, not shipped. **Plugin direction: user decision 2026-12-02** (internal decision record) — supersedes ticket 09's "no plugin packaging" ruling only; everything else 09 settled stands. The research assets behind these rules are internal provenance (not shipped); their findings are codified below. Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md) — terms are used exactly as defined there. Sibling docs: [workflow.md](workflow.md), [store.md](store.md), [contract.md](contract.md), [viewer.md](viewer.md).
 
 This doc owns the **Protocol Substrate** rule, the plugin distribution architecture, the repo environment note (other docs point here for env), the `scripts/` command convention, and the init semantics. It carries no workflow-loop rules (those live in [workflow.md](workflow.md)) and no store layout (that lives in [store.md](store.md)).
 
@@ -35,7 +35,7 @@ Rejected alternatives, with the rationale that constrains the choice:
 
 ## 3. The five protocol docs (inventory & ticket homing)
 
-Each doc is written from its resolved source ticket — codified, not re-decided.
+Each doc is written from its resolved source ticket (internal provenance, not shipped) — codified, not re-decided.
 
 | Doc | Source ticket | Carries | Spec section |
 |---|---|---|---|
@@ -119,25 +119,25 @@ Rationale that constrains this:
 
 ## 8. Plugin distribution architecture (shipped Packaging)
 
-User direction 2026-12-02: mlstack ships as a **harness-native plugin** installable from its own GitHub repo (`Epulruse/mlstack`, public), plus a one-command init (§9). The chosen architecture is **Option A** of [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §5: one git repo, dual manifest families, `uvx … init` front door, in-agent init skill.
+User direction 2026-12-02: mlstack ships as a **harness-native plugin** installable from its own GitHub repo (`Epulruse/mlstack`, public), plus a one-command init (§9). The chosen architecture is **Option A** (internal packaging research): one git repo, dual manifest families, `uvx … init` front door, in-agent init skill.
 
 ### Canonical templates, generated everything else
 
 - **Canonical source: `src/mlstack/templates/`** (protocols/, scripts/, seed/, skills/). **Edit templates only.**
 - **`mlstack build` regenerates every shipped artifact** from the templates:
-  - **`skills/experiment-tree-workflow/`** — the self-contained plugin bundle: `SKILL.md` + the protocol docs + helper scripts it references. Self-contained because installed plugins live in **harness caches, not the user's repo** — cross-folder `../` references break there ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §3.1, §6).
+  - **`skills/experiment-tree-workflow/`** — the self-contained plugin bundle: `SKILL.md` + the protocol docs + helper scripts it references. Self-contained because installed plugins live in **harness caches, not the user's repo** — cross-folder `../` references break there.
   - **`skills/mlstack-init/`** — the in-agent init skill (§9).
   - **`skills/multi-model-consult/`** — the gated multi-model consult skill (plugin-level; **not** init-scaffolded): `SKILL.md` + its bundled stdlib `scripts/consult.py` CLI helper (one delegate per configured (harness, model) pair from the project's `.mlstack/consult.json`).
   - **`skills/experiment-methodology/`** — the governing experiment-methodology skill bundle (the **distribution source**): self-contained `SKILL.md` + `PRIORS.md` + `NULLS.md` + `PROTOCOL.md`. Init scaffolds the same four references project-local into **`protocols/methodology/`** (§9); the build regenerates the dogfood root's copy alongside the bundle.
   - **The root dogfood instance** — this repo's own `AGENTS.md`/`CLAUDE.md`/`GLOSSARY.md`, `protocols/` (including the project-local `protocols/methodology/` references), `scripts/`, store skeleton, and the `.agents/skills/` + `.claude/skills/` discoverability copies, so mlstack drives itself with the same substrate it ships.
   - **All manifests** (below).
-- **Version sync**: every manifest's `version` is synced from **`pyproject.toml`** by the build. Managed harness routes deliver updates **only when the manifest version changes** ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §2.7, §5) — a stale version silently strands installed users.
-- **Drift gate**: **`mlstack build --check`** regenerates and compares; it **fails on any difference** between committed generated output and template-derived output (the generate-and-commit + CI-gate pattern, [pstack.md](../.scratch/plugin-packaging-research/pstack.md) §3.2, §8). Run it before committing template edits and in CI. **Never hand-edit generated files.**
+- **Version sync**: every manifest's `version` is synced from **`pyproject.toml`** by the build. Managed harness routes deliver updates **only when the manifest version changes** — a stale version silently strands installed users.
+- **Drift gate**: **`mlstack build --check`** regenerates and compares; it **fails on any difference** between committed generated output and template-derived output (the generate-and-commit + CI-gate pattern). Run it before committing template edits and in CI. **Never hand-edit generated files.**
 - **Copies, not symlinks** — Windows symlink behaviour is a known caveat, and Codex drops symlinks when copying a plugin into its cache. This replaces the old "two SKILL.md copies + `scripts/sync_skills.py`" model: one canonical template set, one build, real copies everywhere.
 
 ### Manifest families — who reads what
 
-Two manifest families are converging across the harnesses in scope; one git repo carrying both is installable by all of them ([harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §1–§3, primary docs fetched 2026-12-01):
+Two manifest families are converging across the harnesses in scope; one git repo carrying both is installable by all of them (primary harness docs fetched 2026-12-01):
 
 | Manifest (generated) | Family | Native readers | Compat / convert readers |
 |---|---|---|---|
@@ -150,7 +150,7 @@ Agent Plugins v1 scope is exactly **skills + MCP**; commands, hooks, agents, rul
 
 ### Self-marketplace
 
-The repo **is its own marketplace**: `.claude-plugin/marketplace.json` names marketplace **`mlstack`** with one plugin entry, `source: "./"`. No central-registry acceptance is needed ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §1–§2; [pstack.md](../.scratch/plugin-packaging-research/pstack.md) §8). Per-harness install commands:
+The repo **is its own marketplace**: `.claude-plugin/marketplace.json` names marketplace **`mlstack`** with one plugin entry, `source: "./"`. No central-registry acceptance is needed. Per-harness install commands:
 
 | Harness | Install |
 |---|---|
@@ -217,7 +217,7 @@ Init scaffolds an **experiment project** (substrate + store skeleton); plugin in
 
 - **Idempotent adopt-or-create.** An existing mlstack project is **adopted** (missing substrate files added, existing ones left intact); a fresh directory is **created new**. Re-runs converge, never duplicate.
 - **Never touch existing user code.** Init writes only mlstack-owned substrate files (`AGENTS.md`, `CLAUDE.md`, `GLOSSARY.md`, `PROJECT.md`, `protocols/` — including the methodology references at `protocols/methodology/` — `scripts/`, store skeleton). Existing user files are preserved. The root **`PROJECT.md`** is the project-facts scaffold (effect-size history, dimensions and protection surfaces, unit hierarchy, deployment thresholds, tested priors) read at orient — project-local, never part of the plugin bundle.
-- **All state project-local** (§4). Init writes **no user-global config** — pstack's `~/.claude/rules/…` pattern is explicitly rejected ([pstack.md](../.scratch/plugin-packaging-research/pstack.md) §9).
+- **All state project-local** (§4). Init writes **no user-global config** — pstack's `~/.claude/rules/…` pattern is explicitly rejected.
 - Creates an **optional uv `.venv`** (`--no-venv` skips it), **runs the validator** on the resulting store, and **prints the per-harness install commands** (§8).
 - **Git initialization is opt-in (`--git-init`).** On a **non-git target**, init without the flag prints a **warning plus the exact commands** to initialize git manually — it never initializes git on its own. With `--git-init`, init runs **`git init -b main`**, writes **kind-aware ignores**, and makes an **initial commit honoring those ignores**. It **never pushes**.
 - **`data/` is split by kind at the git boundary** ([store.md](store.md) §2): small identity-bearing files (ratings, split/holdout assignments, rosters) are **committed**; large corpora/audio/features are **gitignored and hash-pinned** in the **Dataset Version** registry. **Adding ignore rules does not unstage files already indexed** — rebuild the index with `git rm -r --cached .` and re-commit.
@@ -228,7 +228,7 @@ Init scaffolds an **experiment project** (substrate + store skeleton); plugin in
 uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 ```
 
-- `uvx` runs the CLI in a **temporary isolated env** — zero-install, no PyPI ([uv tools guide](https://docs.astral.sh/uv/guides/tools/); [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §4).
+- `uvx` runs the CLI in a **temporary isolated env** — zero-install, no PyPI ([uv tools guide](https://docs.astral.sh/uv/guides/tools/)).
 - **The repo is public → no git credentials required.** **Local-checkout fallback**: `uvx --from <path-to-mlstack> mlstack init`.
 - Full form: **`mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]`**. `TARGET` defaults to the current directory. `--no-venv` skips `.venv` creation. `--force` re-applies mlstack-owned files over an existing adoption (user code still never touched). `--git-init` opts into git initialization on a non-git target (`git init -b main` + kind-aware ignores + initial commit honoring ignores, never push); without it, init warns and prints the exact commands (shared semantics above). `--repo OWNER/REPO` supplies the GitHub repo identity used in the printed install commands.
 - Persistent CLI optional: `uv tool install git+https://github.com/Epulruse/mlstack`.
@@ -243,7 +243,7 @@ A **user-invoked skill** shipped in the plugin (`skills/mlstack-init/`): **explo
 4. **Verify** — run the validator.
 5. **Report** what was written + the per-harness install commands.
 
-Anatomy borrowed from `setup-matt-pocock-skills` ([mattpocock-skills.md](../.scratch/plugin-packaging-research/mattpocock-skills.md) §4) and `/setup-pstack` ([pstack.md](../.scratch/plugin-packaging-research/pstack.md) §6): prompt-driven, idempotent, preserves user edits. The skill is sugar — the CLI front door works with no plugin installed.
+Anatomy borrowed from `setup-matt-pocock-skills` and `/setup-pstack`: prompt-driven, idempotent, preserves user edits. The skill is sugar — the CLI front door works with no plugin installed.
 
 ## 10. What is NOT packaged
 

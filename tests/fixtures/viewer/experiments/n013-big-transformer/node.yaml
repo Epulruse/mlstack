@@ -1,0 +1,29 @@
+id: n013-big-transformer
+title: "Full fine-tune, 12-layer encoder"
+status: pruned
+config_ref: config.yaml
+config_hash: sha256:366862c163e586cdb7ba7c3b5c66e999
+code_ref:
+  sha: fcda01edf4262936f84da9d7d9f4a897190dc179
+  dirty: false
+fingerprint: sha256:366862c163e586cdb7ba7c3b5c66e999
+created_at: 2026-11-27T09:14:00Z
+started_at: 2026-11-27T09:24:00Z
+finished_at: 2026-11-27T09:44:00Z
+out_dir: runs/n013-big-transformer
+env_snapshot: runs/n013-big-transformer/env.txt
+derivation: |
+  Extends n007's split and evaluation; unfreezes the encoder.
+metrics:
+  holdout.rmse: 0.8399
+  holdout.alt_rmse: 1.012
+  holdout.mae: 0.6551
+  holdout.n: 412
+  holdout.groups: 37
+  panel.a.rmse: 0.8003
+  panel.b.rmse: 0.8871
+  panel.b.n: 180
+  fold.rmse.sd: 0.0311
+  gate.panel_b_cost: 0
+analysis: |
+  Refuted and branch closed. 0.8399 is worse than the blend, fold spread ballooned to 0.0311, and gate.panel_b_cost=0. Pruned, NOT deleted: the negative result is the reason no further full-FT node is proposed.

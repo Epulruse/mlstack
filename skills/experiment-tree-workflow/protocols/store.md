@@ -340,7 +340,7 @@ Checks stage by **whether the node has executed**:
 
 ### 9.7 Assembled checklist
 
-Severities are fixed by the resolved source tickets (bracketed numbers refer to `.scratch/experiment-tree-workflow/issues/`). **Do not contradict them, and do not invent checks beyond this list.**
+Severities are fixed by the resolved source decision tickets (bracketed numbers refer to them — internal provenance, not shipped). **Do not contradict them, and do not invent checks beyond this list.**
 
 #### Blocking
 

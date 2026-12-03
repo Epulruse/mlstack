@@ -1,0 +1,28 @@
+id: n008-panel-b-probe
+title: "Segment-B-only random-split probe"
+status: done
+config_ref: config.yaml
+config_hash: sha256:ca20068c1d1e611c7008fc4495a0360a
+code_ref:
+  sha: 640776579d39d229df26ccdb284db251763550ca
+  dirty: false
+fingerprint: sha256:ca20068c1d1e611c7008fc4495a0360a
+created_at: 2026-11-21T09:18:00Z
+started_at: 2026-11-21T09:28:00Z
+finished_at: 2026-11-21T09:38:00Z
+out_dir: runs/n008-panel-b-probe
+env_snapshot: runs/n008-panel-b-probe/env.txt
+derivation: |
+  Reuses n002's head and features but swaps the data identity to ds-b-only-v1 (random-row split, single segment).
+metrics:
+  holdout.rmse: 0.7612
+  holdout.alt_rmse: 0.941
+  holdout.mae: 0.5937
+  holdout.n: 180
+  holdout.groups: 1
+  panel.b.rmse: 0.7612
+  panel.b.n: 180
+  fold.rmse.sd: 0.014
+  gate.panel_b_cost: 1
+analysis: |
+  0.7612 is NOT comparable to the family: different data identity AND a random-row split, a protocol choice known to inflate gains. Reported as a protocol probe, never as a best. panel.a.rmse omitted (no segment-A rows in this identity); holdout.groups=1 explains the missing panel.

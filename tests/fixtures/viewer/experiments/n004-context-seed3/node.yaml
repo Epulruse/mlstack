@@ -1,0 +1,31 @@
+id: n004-context-seed3
+title: "Context replicate, seed 33"
+status: done
+config_ref: config.yaml
+config_hash: sha256:e02aae6f5e0d2ddbf6f08f2236ad4ec9
+code_ref:
+  sha: 0e3fd6e2c8dac895947d55748b0e93cbfdd119aa
+  dirty: false
+fingerprint: sha256:e02aae6f5e0d2ddbf6f08f2236ad4ec9
+created_at: 2026-11-25T09:14:00Z
+started_at: 2026-11-25T09:24:00Z
+finished_at: 2026-11-25T09:34:00Z
+out_dir: runs/n004-context-seed3
+env_snapshot: runs/n004-context-seed3/env.txt
+derivation: |
+  Identical to n003 except seed 22 -> 33; chained so the family reads as a chain in the tree.
+metrics:
+  holdout.rmse: 0.8054
+  holdout.alt_rmse: 0.9861
+  holdout.mae: 0.6282
+  holdout.n: 412
+  holdout.groups: 37
+  holdout.bias: -0.0166
+  holdout.abs_bias: 0.0166
+  panel.a.rmse: 0.7644
+  panel.b.rmse: 0.8512
+  panel.b.n: 180
+  fold.rmse.sd: 0.0171
+  gate.panel_b_cost: 1
+analysis: |
+  0.8054. Family range 0.8054-0.8291 = 0.0237. Any later claim of improvement over this family must beat 0.0237, not 0.001.

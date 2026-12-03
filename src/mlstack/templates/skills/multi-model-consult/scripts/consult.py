@@ -57,8 +57,7 @@ Read-only enforcement is defense in depth: adapter flags restrict each CLI
 (claude: read-only toolset; codex: read-only sandbox; gemini/qwen: plan
 approval mode), and every brief is prefixed with an analysis-only instruction.
 
-Flag provenance (verified via --help + live probe on Windows, 2026-12-02;
-see .scratch/plugin-packaging-research/harness-model-selection.md):
+Flag provenance (verified via --help + live probe on Windows, 2026-12-02):
   claude  -p reads the prompt from stdin; --tools restricts the built-in tool
           set; --strict-mcp-config with no --mcp-config disables MCP tools;
           --no-session-persistence keeps sessions off disk. --model <alias|id>

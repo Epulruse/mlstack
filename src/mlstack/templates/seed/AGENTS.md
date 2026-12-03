@@ -9,5 +9,5 @@ Initialized/maintained via the mlstack plugin: `uvx --from git+https://github.co
 
 - Protocol docs: [`protocols/`](protocols/) — workflow, store, contract, viewer, packaging.
 - Vocabulary authority: [`GLOSSARY.md`](GLOSSARY.md).
-- Design spec & planning provenance (upstream): [github.com/Epulruse/mlstack](https://github.com/Epulruse/mlstack) — `.scratch/experiment-tree-workflow/spec.md`.
+- Design rationale: the protocol docs are the operational authority; planning provenance is internal (not shipped).
 <!-- END mlstack -->

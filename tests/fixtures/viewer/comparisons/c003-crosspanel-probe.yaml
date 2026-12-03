@@ -1,0 +1,17 @@
+# Comparison — agent-authored, non-edge record.
+id: c003-crosspanel-probe
+title: "Is the segment-B-only gain real or a protocol artefact?"
+nodes: [n002-context-features, n008-panel-b-probe]
+question: |
+  Does 0.7612 on segment B alone mean the head improved?
+# sample = the node ids actually counted. Membership is a judgement, so it is
+# recorded; all arithmetic below stays DERIVED from those node records.
+sample:
+  n002-context-features: [n002-context-features]
+  n008-panel-b-probe: [n008-panel-b-probe]
+claim: unconfirmed
+verdict: |
+  DATA IDENTITY MISMATCH: ds-panel-fam-v2 vs ds-b-only-v1. Different corpus roster (412 vs 180 items), different split protocol (family-isolated vs random-row), 37 groups vs 1. panel.a.rmse is absent on n008 and shown as —, never substituted from panel.b. The 0.0511 apparent gain is not a head improvement; random-row splits are known to inflate gains. No ranking verdict is issued across these identities.
+decision: |
+  keep comparing — human kept n008 as a protocol probe and ruled it out of the main-target Comparable Set.
+created_at: 2026-11-28T14:00:00Z

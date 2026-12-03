@@ -1,0 +1,29 @@
+id: n010-subset-seed-probe
+title: "Seed 44, but seed selects a subset"
+status: done
+config_ref: config.yaml
+config_hash: sha256:234e543374b9bdfebbbe5e24352c788e
+code_ref:
+  sha: a0181c2f73766c696888fecc902614d0c39659e0
+  dirty: false
+fingerprint: sha256:234e543374b9bdfebbbe5e24352c788e
+created_at: 2026-11-23T09:10:00Z
+started_at: 2026-11-23T09:20:00Z
+finished_at: 2026-11-23T09:40:00Z
+out_dir: runs/n010-subset-seed-probe
+env_snapshot: runs/n010-subset-seed-probe/env.txt
+derivation: |
+  Reuses n002's head and features, but seed_semantics=subset: here the seed selects a nested group subset rather than an initialization, so it is a variant, not a replicate.
+metrics:
+  holdout.rmse: 0.7988
+  holdout.alt_rmse: 0.9803
+  holdout.mae: 0.6231
+  holdout.n: 412
+  holdout.groups: 37
+  panel.a.rmse: 0.757
+  panel.b.rmse: 0.8441
+  panel.b.n: 180
+  fold.rmse.sd: 0.0188
+  gate.panel_b_cost: 1
+analysis: |
+  0.7988. seed_semantics=subset means this node is NOT an independent replicate and must be excluded from variance samples. n018 repeats it under another subset seed — that pair folds, but on the SUBSET axis, which must never be pooled with the init family's range.

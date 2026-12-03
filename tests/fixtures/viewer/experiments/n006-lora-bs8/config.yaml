@@ -1,0 +1,30 @@
+# Frozen Config — fixed when this node entered `running`.
+hypothesis: |
+  The LoRA hypothesis from n005 is still worth testing at batch 8; expect a small gain over the frozen family, direction down.
+parents: [n005-lora-head]
+entrypoint: src/run_head.py
+seed: 11
+data:
+  # Legacy identity token (pre-spec-final): the viewer reads data.dataset,
+  # so these nodes intentionally render 'identity undeclared'.
+  identity: ds-panel-fam-v2
+  paths:
+    - data/features_a.npz
+    - data/features_b.npz
+    - data/targets_v3.csv
+    - data/splits_family_v2.json
+  sha256:
+    data/features_b.npz: 21f33766e81f3319
+    data/targets_v3.csv: fe3529f4c2237925
+    data/splits_family_v2.json: 65c36c43fec178f7
+hyperparams:
+  head: lora
+  rank: 32
+  batch_size: 8
+  features: context
+  seed_semantics: init
+primary_metric:
+  name: holdout.rmse
+  direction: minimize
+env:
+  python: .venv/Scripts/python.exe

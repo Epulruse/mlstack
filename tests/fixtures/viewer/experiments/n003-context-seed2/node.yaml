@@ -1,0 +1,31 @@
+id: n003-context-seed2
+title: "Context replicate, seed 22"
+status: done
+config_ref: config.yaml
+config_hash: sha256:288a20a81451553674294da9f809c7c8
+code_ref:
+  sha: 21436c6ef69c610edbab120c5f2031384426f6a3
+  dirty: false
+fingerprint: sha256:288a20a81451553674294da9f809c7c8
+created_at: 2026-11-24T09:13:00Z
+started_at: 2026-11-24T09:23:00Z
+finished_at: 2026-11-24T09:33:00Z
+out_dir: runs/n003-context-seed2
+env_snapshot: runs/n003-context-seed2/env.txt
+derivation: |
+  Identical to n002 except seed 11 -> 22. seed_semantics=init, so this is an independent replicate.
+metrics:
+  holdout.rmse: 0.8291
+  holdout.alt_rmse: 0.9977
+  holdout.mae: 0.6467
+  holdout.n: 412
+  holdout.groups: 37
+  holdout.bias: -0.0205
+  holdout.abs_bias: 0.0205
+  panel.a.rmse: 0.7902
+  panel.b.rmse: 0.8731
+  panel.b.n: 180
+  fold.rmse.sd: 0.0195
+  gate.panel_b_cost: 1
+analysis: |
+  0.8291, +0.0168 against n002. Within the seed family so far.

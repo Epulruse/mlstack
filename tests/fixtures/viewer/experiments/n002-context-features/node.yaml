@@ -1,0 +1,33 @@
+id: n002-context-features
+title: "Context features beat the baseline floor"
+status: done
+config_ref: config.yaml
+config_hash: sha256:9b443c7977438e474e385e8b9e21d308
+code_ref:
+  sha: 7a5e3dd583f426dc6153f9bbb49d352dc30e1fdb
+  dirty: false
+fingerprint: sha256:9b443c7977438e474e385e8b9e21d308
+created_at: 2026-11-23T09:12:00Z
+started_at: 2026-11-23T09:22:00Z
+finished_at: 2026-11-23T09:32:00Z
+out_dir: runs/n002-context-features
+env_snapshot: runs/n002-context-features/env.txt
+derivation: |
+  Builds on n001's ridge head and family-isolated split; only the feature extractor changes. n001's 0.9140 is the reading this hypothesis is stated against.
+metrics:
+  holdout.rmse: 0.8123
+  holdout.alt_rmse: 0.9902
+  holdout.mae: 0.6336
+  holdout.n: 412
+  holdout.groups: 37
+  holdout.bias: -0.018
+  holdout.abs_bias: 0.018
+  panel.a.rmse: 0.771
+  panel.b.rmse: 0.859
+  panel.b.n: 180
+  fold.rmse.sd: 0.018
+  holdout.rmse.ci95_low: 0.788
+  holdout.rmse.ci95_high: 0.837
+  gate.panel_b_cost: 1
+analysis: |
+  Supported: -0.1017 vs n001, well outside n001's fold spread. Bootstrap CI95 [0.788, 0.837] varies TEST-ITEM SAMPLING only — it is not evidence about seed variance. Seed replicates n003/n004 were opened to get that.

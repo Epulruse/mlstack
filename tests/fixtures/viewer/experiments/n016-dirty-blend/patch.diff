@@ -1,0 +1,14 @@
+diff --git a/src/blend.py b/src/blend.py
+--- a/src/blend.py
++++ b/src/blend.py
+@@ -41,7 +41,7 @@ def blend(pred_frozen, pred_lora, w_lora):
+-    return (1 - w_lora) * pred_frozen + w_lora * pred_lora
++    return (1 - w_lora) * pred_frozen + w_lora * pred_lora - residual_sign_fix(pred_lora)
+diff --git a/src/residual_fix.py b/src/residual_fix.py
+new file mode 100644
+--- /dev/null
++++ b/src/residual_fix.py
+@@ -0,0 +1,4 @@
++def residual_sign_fix(pred):
++    # captured via `git add -N` before `git diff HEAD --binary`
++    return 0.0

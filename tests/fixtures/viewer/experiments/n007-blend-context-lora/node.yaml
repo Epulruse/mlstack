@@ -1,0 +1,33 @@
+id: n007-blend-context-lora
+title: "Blend frozen + LoRA predictions"
+status: done
+config_ref: config.yaml
+config_hash: sha256:bc1382bca067be76a0d051b27d28beaa
+code_ref:
+  sha: d102f9529a33febd95be67e4f63e862357144116
+  dirty: false
+fingerprint: sha256:bc1382bca067be76a0d051b27d28beaa
+created_at: 2026-11-28T09:17:00Z
+started_at: 2026-11-28T09:27:00Z
+finished_at: 2026-11-28T09:37:00Z
+out_dir: runs/n007-blend-context-lora
+env_snapshot: runs/n007-blend-context-lora/env.txt
+derivation: |
+  MERGE. From n002: the frozen-ridge prediction artifact (runs/n002-context-features/artifacts/pred_holdout.npz) and its family-isolated split. From n006: the LoRA prediction artifact and its lower bias (-0.0102 vs -0.0180). Combined because the two heads disagree in sign on the high-magnitude segment; neither parent's config is inherited wholesale.
+metrics:
+  holdout.rmse: 0.7802
+  holdout.alt_rmse: 0.9601
+  holdout.mae: 0.6086
+  holdout.n: 412
+  holdout.groups: 37
+  holdout.bias: -0.0071
+  holdout.abs_bias: 0.0071
+  panel.a.rmse: 0.7401
+  panel.b.rmse: 0.825
+  panel.b.n: 180
+  fold.rmse.sd: 0.0166
+  holdout.rmse.ci95_low: 0.759
+  holdout.rmse.ci95_high: 0.8015
+  gate.panel_b_cost: 1
+analysis: |
+  0.7802, -0.0252 below the family floor 0.8054 — just past the family range 0.0237, on ONE seed. c002 grades this unconfirmed. Bias shrank to -0.0071, consistent with the blending rationale.

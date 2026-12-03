@@ -1,0 +1,29 @@
+id: n009-alt-axis
+title: "Alternate target as the ranking axis"
+status: done
+config_ref: config.yaml
+config_hash: sha256:f6c4f76e548d25822746bafbb7aabb3c
+code_ref:
+  sha: e187ed065d8dd7d26ff362960e0251850955a3c0
+  dirty: false
+fingerprint: sha256:f6c4f76e548d25822746bafbb7aabb3c
+created_at: 2026-11-22T09:19:00Z
+started_at: 2026-11-22T09:29:00Z
+finished_at: 2026-11-22T09:39:00Z
+out_dir: runs/n009-alt-axis
+env_snapshot: runs/n009-alt-axis/env.txt
+derivation: |
+  Same pipeline as n002; alpha 3.0 -> 1.0 and the declared primary moves to holdout.alt_rmse. The frozen declaration is why this node cannot be ranked against the main-target family.
+metrics:
+  holdout.rmse: 0.821
+  holdout.alt_rmse: 0.9188
+  holdout.mae: 0.6404
+  holdout.n: 412
+  holdout.groups: 37
+  panel.a.rmse: 0.7801
+  panel.b.rmse: 0.8672
+  panel.b.n: 180
+  fold.rmse.sd: 0.0201
+  gate.panel_b_cost: 1
+analysis: |
+  Alternate target 0.9188 (better), main target 0.8210 (worse than n002). Different primary key: this node is unranked in the main-target Comparable Set. No single-axis verdict against n002 is possible.

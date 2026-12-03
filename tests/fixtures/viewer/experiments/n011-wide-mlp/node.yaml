@@ -1,0 +1,15 @@
+id: n011-wide-mlp
+title: "Wide MLP head on blended features"
+status: planned
+config_ref: config.yaml
+config_hash: sha256:54e994573cf1933f10738dcaf4b8bca2
+code_ref:
+  sha: e8e8c8e77ef05bc324f5b339382fb7edaf47ddba
+  dirty: false
+fingerprint: sha256:54e994573cf1933f10738dcaf4b8bca2
+created_at: 2026-11-25T09:12:00Z
+out_dir: runs/n011-wide-mlp
+env_snapshot: runs/n011-wide-mlp/env.txt
+derivation: |
+  Extends n007's blend; replaces the linear combiner with an MLP. Still a proposal — config is editable until it runs.
+metrics:  {}

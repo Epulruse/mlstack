@@ -8,7 +8,7 @@ The **Execution Contract** is the thin, harness-neutral convention that makes an
 
 ## 1. Contract shape
 
-- Keep the contract **domain-neutral / general-purpose**. It is a pure file/CLI convention plus the reference template below. The calibration project (calibration-project, music emotion recognition) is context only — never narrow the contract to it.
+- Keep the contract **domain-neutral / general-purpose**. It is a pure file/CLI convention plus the reference template below. The calibration project (music emotion recognition) is context only — never narrow the contract to it.
 - Do not require an SDK or a runner API. A shared runner + per-node configs, or per-node scripts, are both fine; code structure is free.
 - Read records as YAML with `safe_load` semantics (see `store.md`); `metrics.json` is the single JSON exception fixed by this contract. The agent is the sole text-writer of records — no program does load→dump (`store.md`). The entrypoint only **reads** its config and **writes** `metrics.json` / artifacts.
 
@@ -74,7 +74,7 @@ data:
     - data/ratings/holdout.csv
   hashes:                        # optional content pins (path -> sha256)
     data/ratings/holdout.csv: 3b1f2a9c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8
-  dataset: ds-strict-v2        # optional Dataset Version ref
+  dataset: ds-strict-v2          # optional Dataset Version ref
 hyperparams:
   seed_semantics: init           # required key: init | subset | split | deterministic
   alpha: 1.0                     # free knob
@@ -234,8 +234,8 @@ def main():
     seed = config["seed"]                          # real code MUST use the seed
     panels = {
         "holdout": {
-            "memo": {"v_rmse": 0.412, "n": 240, "groups": 48},
-            "panel-b": {"v_rmse": float("nan"), "n": 3},  # omitted: non-finite + small support
+            "lib_a": {"v_rmse": 0.412, "n": 240, "groups": 48},
+            "lib_b": {"v_rmse": float("nan"), "n": 3},  # omitted: non-finite + small support
         },
     }
     # =========================================================================
@@ -275,7 +275,7 @@ if __name__ == "__main__":
         sys.exit(1)                  # non-zero = failed; no metrics.json written
 ```
 
-The placeholder emits `holdout.memo.v_rmse`; point `primary_metric.name` at that key and add a `gate_rmse_budget` threshold in `hyperparams` to see the gate fire. `allow_nan=False` makes any stray non-finite value raise, so a bad run exits non-zero without writing `metrics.json`.
+The placeholder emits `holdout.lib_a.v_rmse`; point `primary_metric.name` at that key and add a `gate_rmse_budget` threshold in `hyperparams` to see the gate fire. `allow_nan=False` makes any stray non-finite value raise, so a bad run exits non-zero without writing `metrics.json`.
 
 ## 8. Gates
 
@@ -385,6 +385,6 @@ This protocol sits **above** the thin `data` field, never inside it; the contrac
 ## 12. Holdout / support norms (entrypoint-side `require()`)
 
 - Enforce support/roster identity **entrypoint-side via structural `require()` checks** — train/test family overlap, roster equality, cross-model ratings-support identity — and **emit the support/overlap diagnostics**.
-- Stay **domain-neutral**: calibration-project's guards are the **calibration precedent, not the rule text**. The workflow cannot mandate MER-specific rules as substrate.
+- Stay **domain-neutral**: the calibration project's guards are the **calibration precedent, not the rule text**. The workflow cannot mandate MER-specific rules as substrate.
 - **Support/roster is not stored as identity** — it is derivable from identity + code; storing it would create a second authority. Because identity includes holdout assignments, a violation is conspicuous at comparison time (§10).
 - The validator stays **zero-domain-knowledge**; the entrypoint-side `require()` is the primary, stronger mechanism (it checks runtime support, not just declared files). See `store.md` for the declined declared-overlap check.

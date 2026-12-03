@@ -1,0 +1,24 @@
+id: n015-no-primary-key
+title: "Adapter dropped the primary key"
+status: done
+config_ref: config.yaml
+config_hash: sha256:9270d6496ed189509a7cdbed7522979f
+code_ref:
+  sha: eb93b993985c84c9eb9492c670091681c2f7d8aa
+  dirty: false
+fingerprint: sha256:9270d6496ed189509a7cdbed7522979f
+created_at: 2026-11-21T09:16:00Z
+started_at: 2026-11-21T09:26:00Z
+finished_at: 2026-11-21T09:46:00Z
+out_dir: runs/n015-no-primary-key
+env_snapshot: runs/n015-no-primary-key/env.txt
+derivation: |
+  Reuses n002's head; points the adapter at the historical panel.
+metrics:
+  panel.hist.rmse: 0.8033
+  panel.hist.n: 96
+  holdout.n: 0
+  holdout.groups: 0
+  holdout.alt_rmse: 0.9911
+analysis: |
+  The adapter emitted panel.hist.* but no holdout.rmse, so the declared primary is MISSING. Node stays done, shows — in the table, and is unranked. This is an advisory, not a failure: the compute was spent and the record is kept. holdout.n=0 explains it.

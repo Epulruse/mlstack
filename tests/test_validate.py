@@ -555,7 +555,7 @@ class BlockingExecutionTests(_StoreTest):
 
     def test_dataset_ref_must_resolve(self):
         self.store.baseline()
-        self.store.node("n004-x", dataset="memo-v99")
+        self.store.node("n004-x", dataset="ds-a-v99")
         self.assert_blocking("dangling-ref")
 
 
@@ -706,13 +706,13 @@ class BlockingRegistryTests(_StoreTest):
 
     def test_supersedes_dangling(self):
         self.store.baseline()
-        self.store.dataset("ds-a-v2", supersedes="memo-v99")
+        self.store.dataset("ds-a-v2", supersedes="ds-a-v99")
         self.assert_blocking("dangling-ref")
 
     def test_registry_id_unique(self):
         self.store.baseline()
         self.store.dataset("ds-a-v2", supersedes="ds-a-v1")
-        self.store.dataset("ds-a-v2-copy", name="memo", version=2)
+        self.store.dataset("ds-a-v2-copy", name="ds-a", version=2)
         self.assert_blocking("registry-id-unique")
 
     def test_identity_component_path_must_exist(self):

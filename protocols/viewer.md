@@ -4,7 +4,7 @@ The **Viewer** is the read-only CLI/TUI lens onto the **Experiment Tree**: it re
 
 Sibling protocols: `workflow.md` (loop, Roles, Branch Decision Points, repair semantics), `store.md` (layout, record kinds, validator checklist), `contract.md` (Execution Contract, metric and writing norms), `packaging.md` (command convention, repo environment).
 
-Fidelity reference, not production code: the throwaway prototype at `.scratch/experiment-tree-workflow/prototype-viewer/` (README + code). It validated the behaviors below on an 18-node fixture; where this doc leaves a layout choice open, the prototype is a reference, not a rule.
+Fidelity reference, not production code: a throwaway prototype (internal reference, not shipped) validated the behaviors below on an 18-node fixture; where this doc leaves a layout choice open, the prototype is a reference, not a rule.
 
 ## 1. Role: lens, not pen
 

@@ -1,0 +1,29 @@
+id: n001-baseline-ridge
+title: "Baseline: frozen features + ridge, family-isolated holdout"
+status: done
+config_ref: config.yaml
+config_hash: sha256:ca030f0f1b9267be55f9ef22bc1a316e
+code_ref:
+  sha: a77d6c417247805ad89bc14087c68e14a0cdc643
+  dirty: false
+fingerprint: sha256:ca030f0f1b9267be55f9ef22bc1a316e
+created_at: 2026-11-22T09:11:00Z
+started_at: 2026-11-22T09:21:00Z
+finished_at: 2026-11-22T09:31:00Z
+out_dir: runs/n001-baseline-ridge
+env_snapshot: runs/n001-baseline-ridge/env.txt
+metrics:
+  holdout.rmse: 0.914
+  holdout.alt_rmse: 1.031
+  holdout.mae: 0.7129
+  holdout.n: 412
+  holdout.groups: 37
+  holdout.bias: -0.041
+  holdout.abs_bias: 0.041
+  panel.a.rmse: 0.882
+  panel.b.rmse: 0.951
+  panel.b.n: 180
+  fold.rmse.sd: 0.021
+  gate.panel_b_cost: 1
+analysis: |
+  Supported. Floor established at 0.9140. Negative bias (-0.041) says the head under-predicts the high-magnitude segment. Fold spread 0.021 is a within-node diagnostic, not seed variance.

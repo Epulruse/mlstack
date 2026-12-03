@@ -1,0 +1,30 @@
+# Frozen Config — fixed when this node entered `running`.
+hypothesis: |
+  Tuning alpha for the alternate target instead of the main target lowers alternate-target RMSE below 0.95, at some cost to the main target.
+parents: [n002-context-features]
+entrypoint: src/run_head.py
+seed: 11
+data:
+  # Legacy identity token (pre-spec-final): the viewer reads data.dataset,
+  # so these nodes intentionally render 'identity undeclared'.
+  identity: ds-panel-fam-v2
+  paths:
+    - data/features_a.npz
+    - data/features_b.npz
+    - data/targets_v3.csv
+    - data/splits_family_v2.json
+  sha256:
+    data/features_b.npz: 21f33766e81f3319
+    data/targets_v3.csv: fe3529f4c2237925
+    data/splits_family_v2.json: 65c36c43fec178f7
+hyperparams:
+  head: ridge
+  alpha: 1.0
+  features: context
+  target: alt
+  seed_semantics: init
+primary_metric:
+  name: holdout.alt_rmse
+  direction: minimize
+env:
+  python: .venv/Scripts/python.exe

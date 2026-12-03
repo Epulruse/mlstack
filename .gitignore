@@ -20,6 +20,10 @@ data/**/*.m4a
 # Repo-local environment (uv venv; deps: PyYAML + Textual)
 .venv/
 
+# Internal planning provenance — never shipped publicly (personal project refs,
+# local paths). Kept locally only; purged from public history.
+.scratch/
+
 # Session / tooling locals
 .qwen/
 .qoder/settings.local.json

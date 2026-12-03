@@ -1,0 +1,29 @@
+id: n018-subset-seed2
+title: "Subset seed 55 (folds on the wrong axis)"
+status: done
+config_ref: config.yaml
+config_hash: sha256:9a8b62e39d4ffe431133f639e4716f39
+code_ref:
+  sha: 421a6586b253c8557f297ed4f4c55fbcdf42d31d
+  dirty: false
+fingerprint: sha256:9a8b62e39d4ffe431133f639e4716f39
+created_at: 2026-11-24T09:11:00Z
+started_at: 2026-11-24T09:21:00Z
+finished_at: 2026-11-24T09:41:00Z
+out_dir: runs/n018-subset-seed2
+env_snapshot: runs/n018-subset-seed2/env.txt
+derivation: |
+  Config differs from n010 only in seed 44 -> 55, so the derived kind is replication — but both declare seed_semantics=subset, so this family's range speaks for SUBSET SELECTION, not initialization.
+metrics:
+  holdout.rmse: 0.8102
+  holdout.alt_rmse: 0.9844
+  holdout.mae: 0.632
+  holdout.n: 412
+  holdout.groups: 37
+  panel.a.rmse: 0.7688
+  panel.b.rmse: 0.8563
+  panel.b.n: 180
+  fold.rmse.sd: 0.0192
+  gate.panel_b_cost: 1
+analysis: |
+  0.8102 vs n010's 0.7988: subset choice alone moves the reading by 0.0114, comparable to the init family's whole range. Pooling the two axes would understate the uncertainty of both.

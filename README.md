@@ -6,8 +6,8 @@ A personal ML research workflow, packaged as a harness-native plugin with one-co
 
 - Vocabulary authority: [GLOSSARY.md](GLOSSARY.md) — use its terms exactly.
 - Operating protocol: [protocols/workflow.md](protocols/workflow.md) (entry doc) and its siblings under [`protocols/`](protocols/).
-- Design spec (handoff; source of truth for rationale): [`.scratch/experiment-tree-workflow/spec.md`](.scratch/experiment-tree-workflow/spec.md).
-- Packaging & init rules: [protocols/packaging.md](protocols/packaging.md); direction record: [`.scratch/plugin-packaging-research/decision.md`](.scratch/plugin-packaging-research/decision.md).
+- Design rationale: the [`protocols/`](protocols/) docs are the operational authority; planning provenance is internal (not shipped).
+- Packaging & init rules: [protocols/packaging.md](protocols/packaging.md).
 
 This repo is both the **mlstack tool** (CLI + canonical templates) and its own **dogfood instance** (the root `protocols/`, `scripts/`, and store are generated from the templates and driven by the same workflow).
 
@@ -78,8 +78,7 @@ mlstack/
 ├── AGENTS.md CLAUDE.md GLOSSARY.md   # GENERATED root dogfood instance
 ├── protocols/ scripts/       # GENERATED dogfood substrate
 ├── experiments/ comparisons/ decisions/ …   # dogfood store (skeleton generated; records agent-written)
-├── tests/                    # hand-written stdlib-unittest suite
-└── .scratch/                 # handoff: spec, planning map, research assets (not generated)
+└── tests/                    # hand-written stdlib-unittest suite
 ```
 
 - **Edit canonical templates only** (`src/mlstack/templates/`). `mlstack build` regenerates every generated artifact — plugin bundles, manifests, and the root dogfood instance — with versions synced from `pyproject.toml`.

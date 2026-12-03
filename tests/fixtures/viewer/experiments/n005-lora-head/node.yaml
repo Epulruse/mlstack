@@ -1,0 +1,19 @@
+id: n005-lora-head
+title: "LoRA head on context features (OOM)"
+status: failed
+config_ref: config.yaml
+config_hash: sha256:b8388d1e238b3416525a36e41e76a39a
+code_ref:
+  sha: e74888c06712d442940c1a0c64f5bc19992408d7
+  dirty: false
+fingerprint: sha256:b8388d1e238b3416525a36e41e76a39a
+created_at: 2026-11-26T09:15:00Z
+started_at: 2026-11-26T09:25:00Z
+finished_at: 2026-11-26T09:35:00Z
+out_dir: runs/n005-lora-head
+env_snapshot: runs/n005-lora-head/env.txt
+derivation: |
+  Takes n002's feature pipeline and split; replaces the ridge head with LoRA.
+metrics:  {}
+analysis: |
+  FAILED: out-of-memory at batch 32 on the available GPU. No metrics.json was written, so the contract calls it failed. The hypothesis is untested, not refuted — n006 retries at batch 8.

@@ -1,0 +1,17 @@
+# Comparison — agent-authored, non-edge record.
+id: c002-blend-vs-frozen
+title: "Does the blend beat the frozen family?"
+nodes: [n002-context-features, n007-blend-context-lora]
+question: |
+  Is the 0.4 LoRA blend a genuine gain over the frozen-ridge family, given the family's seed range?
+# sample = the node ids actually counted. Membership is a judgement, so it is
+# recorded; all arithmetic below stays DERIVED from those node records.
+sample:
+  n002-context-features: [n002-context-features, n003-context-seed2, n004-context-seed3]
+  n007-blend-context-lora: [n007-blend-context-lora]
+claim: unconfirmed
+verdict: |
+  Frozen family mean 0.8156, range 0.0237 (floor 0.8054). Blend 0.7802 on ONE init seed: delta vs family floor 0.0252, marginally past the range but with n=1 on the blend side, so the range test cannot be applied symmetrically. n010 is excluded from the sample: seed_semantics=subset, a different Uncertainty Axis. Blend CI95 [0.759, 0.8015] varies TEST-ITEM SAMPLING, not seed. Comparable: same identity, same primary. Grade: unconfirmed.
+decision: |
+  extend on HUMAN JUDGEMENT, not data — the human accepted the mechanistic bias argument (-0.0180 -> -0.0071) and opened n011 without waiting for blend replicates. Recorded as an override of the evidence bar.
+created_at: 2026-11-28T14:00:00Z

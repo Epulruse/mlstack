@@ -1,0 +1,29 @@
+id: n014-gate-probe
+title: "Blend w_lora 0.7 — gate breach"
+status: done
+config_ref: config.yaml
+config_hash: sha256:4fa0cabf4149d95d3f4fc2d7cd8f335b
+code_ref:
+  sha: d09bd37dfb66db5f58e3526544ec43bb3449a0da
+  dirty: false
+fingerprint: sha256:4fa0cabf4149d95d3f4fc2d7cd8f335b
+created_at: 2026-11-28T09:15:00Z
+started_at: 2026-11-28T09:25:00Z
+finished_at: 2026-11-28T09:45:00Z
+out_dir: runs/n014-gate-probe
+env_snapshot: runs/n014-gate-probe/env.txt
+derivation: |
+  Extends n007, w_lora 0.4 -> 0.7. The gate threshold is frozen here in hyperparams, so it cannot be relaxed after seeing this.
+metrics:
+  holdout.rmse: 0.7744
+  holdout.alt_rmse: 0.9688
+  holdout.mae: 0.604
+  holdout.n: 412
+  holdout.groups: 37
+  panel.a.rmse: 0.7355
+  panel.b.rmse: 0.8301
+  panel.b.n: 180
+  fold.rmse.sd: 0.0179
+  gate.panel_b_cost: 0
+analysis: |
+  Holdout RMSE improved to 0.7744 but gate.panel_b_cost=0: the segment-B cost exceeded 0.003. The run is DONE, not failed — gate failure is a diagnostic. The threshold stays as declared; the branch does not get to keep this result by moving the goalpost.

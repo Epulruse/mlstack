@@ -1,0 +1,30 @@
+id: n016-dirty-blend
+title: "Blend + uncommitted residual fix"
+status: done
+config_ref: config.yaml
+config_hash: sha256:38f991e489f6469e478821f875715601
+code_ref:
+  sha: aa91a5ce7f940e7ec7b2c675385d78392b4df60c
+  dirty: true
+  patch: patch.diff
+fingerprint: sha256:38f991e489f6469e478821f875715601
+created_at: 2026-11-22T09:17:00Z
+started_at: 2026-11-22T09:27:00Z
+finished_at: 2026-11-22T09:47:00Z
+out_dir: runs/n016-dirty-blend
+env_snapshot: runs/n016-dirty-blend/env.txt
+derivation: |
+  Extends n007 with a residual sign fix that was never committed.
+metrics:
+  holdout.rmse: 0.7781
+  holdout.alt_rmse: 0.959
+  holdout.mae: 0.6069
+  holdout.n: 412
+  holdout.groups: 37
+  panel.a.rmse: 0.738
+  panel.b.rmse: 0.8228
+  panel.b.n: 180
+  fold.rmse.sd: 0.0161
+  gate.panel_b_cost: 1
+analysis: |
+  0.7781. Ran DIRTY: code_ref.sha is the anchor but patch.diff carries the actual fix, including a new untracked file captured via git add -N. Without the patch this node would not reproduce.

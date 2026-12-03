@@ -1,0 +1,27 @@
+# Frozen Config — fixed when this node entered `running`.
+hypothesis: |
+  On segment B alone with random-row splits, holdout RMSE looks better. Expected direction down — and expected to be a protocol artefact, not a real gain.
+parents: [n002-context-features]
+entrypoint: src/run_head.py
+seed: 11
+data:
+  # Legacy identity token (pre-spec-final): the viewer reads data.dataset,
+  # so these nodes intentionally render 'identity undeclared'.
+  identity: ds-b-only-v1
+  paths:
+    - data/features_b.npz
+    - data/targets_v3.csv
+    - data/splits_b_random_v1.json
+  sha256:
+    data/targets_v3.csv: 8018e8556558e1c1
+    data/splits_b_random_v1.json: d4e97c9d96270a09
+hyperparams:
+  head: ridge
+  alpha: 3.0
+  features: context
+  seed_semantics: init
+primary_metric:
+  name: holdout.rmse
+  direction: minimize
+env:
+  python: .venv/Scripts/python.exe

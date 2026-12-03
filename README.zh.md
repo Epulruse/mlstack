@@ -6,8 +6,8 @@
 
 - 词汇权威：[GLOSSARY.md](GLOSSARY.md)——术语须严格照用。
 - 运行协议：[protocols/workflow.md](protocols/workflow.md)（入口文档）及 [`protocols/`](protocols/) 下的同级文档。
-- 设计规格（交接文档；设计理由的唯一权威来源）：[`.scratch/experiment-tree-workflow/spec.md`](.scratch/experiment-tree-workflow/spec.md)。
-- 打包与初始化规则：[protocols/packaging.md](protocols/packaging.md)；方向决策记录：[`.scratch/plugin-packaging-research/decision.md`](.scratch/plugin-packaging-research/decision.md)。
+- 设计理由：[`protocols/`](protocols/) 下的协议文档是运行权威；规划沿革为内部留档（不随产品分发）。
+- 打包与初始化规则：[protocols/packaging.md](protocols/packaging.md)。
 
 本仓库既是 **mlstack 工具**（CLI + 权威模板），也是它自己的**自举（dogfood）实例**（根目录的 `protocols/`、`scripts/` 与 store 均由模板生成，并由同一套工作流驱动）。
 
@@ -78,8 +78,7 @@ mlstack/
 ├── AGENTS.md CLAUDE.md GLOSSARY.md   # GENERATED root dogfood instance
 ├── protocols/ scripts/       # GENERATED dogfood substrate
 ├── experiments/ comparisons/ decisions/ …   # dogfood store (skeleton generated; records agent-written)
-├── tests/                    # hand-written stdlib-unittest suite
-└── .scratch/                 # handoff: spec, planning map, research assets (not generated)
+└── tests/                    # hand-written stdlib-unittest suite
 ```
 
 - **只编辑权威模板**（`src/mlstack/templates/`）。`mlstack build` 重新生成所有生成物——插件 bundle、清单、根 dogfood 实例——版本从 `pyproject.toml` 同步。

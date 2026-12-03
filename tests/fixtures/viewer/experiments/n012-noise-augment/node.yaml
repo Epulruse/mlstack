@@ -1,0 +1,17 @@
+id: n012-noise-augment
+title: "Noise augmentation (never run)"
+status: abandoned
+config_ref: config.yaml
+config_hash: sha256:c8d0d9b818fc4955b4e639778ffa923a
+code_ref:
+  sha: 15e385882e11d848ea03033f10ce75988b8daad6
+  dirty: false
+fingerprint: sha256:c8d0d9b818fc4955b4e639778ffa923a
+created_at: 2026-11-26T09:13:00Z
+out_dir: runs/n012-noise-augment
+env_snapshot: runs/n012-noise-augment/env.txt
+derivation: |
+  Would extend n002 with augmentation.
+metrics:  {}
+analysis: |
+  Abandoned at the branch decision point: feature extraction is frozen upstream, so augmentation would cost a full re-extract for an expected small gain. Never executed.
