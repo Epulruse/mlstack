@@ -119,7 +119,7 @@ Rationale that constrains this:
 
 ## 8. Plugin distribution architecture (shipped Packaging)
 
-User direction 2026-12-02: mlstack ships as a **harness-native plugin** installable from its own GitHub repo (`Epulruse/mlstack`, private), plus a one-command init (§9). The chosen architecture is **Option A** of [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §5: one git repo, dual manifest families, `uvx … init` front door, in-agent init skill.
+User direction 2026-12-02: mlstack ships as a **harness-native plugin** installable from its own GitHub repo (`Epulruse/mlstack`, public), plus a one-command init (§9). The chosen architecture is **Option A** of [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §5: one git repo, dual manifest families, `uvx … init` front door, in-agent init skill.
 
 ### Canonical templates, generated everything else
 
@@ -156,13 +156,13 @@ The repo **is its own marketplace**: `.claude-plugin/marketplace.json` names mar
 |---|---|
 | Claude Code | `claude plugin marketplace add Epulruse/mlstack` then `claude plugin install mlstack@mlstack` |
 | Codex CLI | `codex plugin marketplace add Epulruse/mlstack` then install/enable in the `/plugins` TUI (no non-interactive install subcommand) |
-| Qwen Code | `qwen extensions install Epulruse/mlstack` |
+| Qwen Code | `qwen extensions install Epulruse/mlstack:mlstack` (explicit marketplace:plugin, non-interactive) |
 | Gemini CLI | `gemini extensions install https://github.com/Epulruse/mlstack` |
 | Antigravity CLI (`agy`) | `agy plugin install https://github.com/Epulruse/mlstack` |
 | Grok Build (Cursor) | `grok plugin install Epulruse/mlstack --trust` (without `--trust` the install warns and stops) |
 | Broad fallback | `npx skills add Epulruse/mlstack` (editable skill copies; Node ≥ 22.20; manual updates) |
 
-**Pick one route per harness** — plugin install and `npx skills add` are exclusive; installing both leaves every skill twice. The repo is **private**: every git-based route uses the user's existing git credentials (`gh auth login`), never prompts.
+**Pick one route per harness** — plugin install and `npx skills add` are exclusive; installing both leaves every skill twice. The repo is **public**: no git credentials are required for any git-based route.
 
 ### Skill content rules
 
@@ -229,7 +229,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 ```
 
 - `uvx` runs the CLI in a **temporary isolated env** — zero-install, no PyPI ([uv tools guide](https://docs.astral.sh/uv/guides/tools/); [harness-plugin-formats.md](../.scratch/plugin-packaging-research/harness-plugin-formats.md) §4).
-- **The repo is private → git credentials required** (`gh auth login` or a credential manager). **Local-checkout fallback**: `uvx --from <path-to-mlstack> mlstack init`.
+- **The repo is public → no git credentials required.** **Local-checkout fallback**: `uvx --from <path-to-mlstack> mlstack init`.
 - Full form: **`mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]`**. `TARGET` defaults to the current directory. `--no-venv` skips `.venv` creation. `--force` re-applies mlstack-owned files over an existing adoption (user code still never touched). `--git-init` opts into git initialization on a non-git target (`git init -b main` + kind-aware ignores + initial commit honoring ignores, never push); without it, init warns and prints the exact commands (shared semantics above). `--repo OWNER/REPO` supplies the GitHub repo identity used in the printed install commands.
 - Persistent CLI optional: `uv tool install git+https://github.com/Epulruse/mlstack`.
 

@@ -108,12 +108,14 @@ class ScaffoldTest(unittest.TestCase):
         self.assertEqual(
             (self.target / "PROJECT.md").read_text(encoding="utf-8"),
             user_facts)
-        # --force is the only way to overwrite user-recorded facts.
+        # PROJECT.md holds user-recorded facts: --force must NEVER clobber it
+        # (force applies to scaffold-owned files only).
         report = self.init(force=True)
-        self.assertIn("PROJECT.md", report.overwritten)
+        self.assertIn("PROJECT.md", report.preserved)
+        self.assertNotIn("PROJECT.md", report.overwritten)
         self.assertEqual(
-            (self.target / "PROJECT.md").read_bytes(),
-            (scaffold.templates_root() / "seed" / "PROJECT.md").read_bytes())
+            (self.target / "PROJECT.md").read_text(encoding="utf-8"),
+            user_facts)
 
     def test_project_md_idempotent_second_run(self):
         self.init()
@@ -405,7 +407,7 @@ class CliTest(unittest.TestCase):
         self.assertIn("grok plugin install Foo/bar --trust", out)
         self.assertIn("npx skills add Foo/bar", out)
         self.assertIn("uvx --from git+https://github.com/Foo/bar mlstack init", out)
-        self.assertIn("gh auth login", out)
+        self.assertIn("public repo Foo/bar", out)
         self.assertIn("validator: exit 0", out)
         self.assertIn("protocols/workflow.md", out)
         self.assertTrue((self.target / "protocols" / "workflow.md").is_file())

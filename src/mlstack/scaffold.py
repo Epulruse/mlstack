@@ -378,12 +378,16 @@ def init(target: Path | str, *, force: bool = False,
         _copy_bytes(b"", target / dirname / ".gitkeep",
                     f"{dirname}/.gitkeep", force, report)
 
-    # Seed files (AGENTS.md gets marker-block merge semantics). PROJECT.md is
-    # the empty project-facts template: identical -> skip, differing -> preserve
-    # (overwrite only with force), so user-recorded facts are never touched.
-    for name in ("CLAUDE.md", "GLOSSARY.md", "PROJECT.md"):
+    # Seed files (AGENTS.md gets marker-block merge semantics). PROJECT.md holds
+    # user-recorded project facts once filled: it is ALWAYS preserved when
+    # differing, even under --force (force applies to scaffold-owned files only),
+    # so a re-sync can never clobber measured facts. CLAUDE.md/GLOSSARY.md are
+    # scaffold-owned and honor force.
+    for name in ("CLAUDE.md", "GLOSSARY.md"):
         _copy_bytes((seed / name).read_bytes(), target / name, name,
                     force, report)
+    _copy_bytes((seed / "PROJECT.md").read_bytes(), target / "PROJECT.md",
+                "PROJECT.md", False, report)
     _agents_md(target, seed, report)
 
     # Protocol docs and scripts.

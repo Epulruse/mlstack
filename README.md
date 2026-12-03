@@ -1,5 +1,7 @@
 # mlstack
 
+[中文](README.zh.md) / English
+
 A personal ML research workflow, packaged as a harness-native plugin with one-command init. An agent explores an experiment space recorded as an **Experiment Tree** — a lineage DAG of experiment nodes — while the human steers direction at **Branch Decision Points**. The workflow itself is a harness-neutral **Protocol Substrate**: plain protocol documents and file conventions, drivable by any agent harness through the single instruction *"read `protocols/workflow.md` and follow it"*. The plugin is optional discoverability sugar, never a prerequisite.
 
 - Vocabulary authority: [GLOSSARY.md](GLOSSARY.md) — use its terms exactly.
@@ -17,7 +19,7 @@ One command, straight from the git repo (requires [uv](https://docs.astral.sh/uv
 uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 ```
 
-- **The repo is private.** Git credentials are required — run `gh auth login` (or configure a credential manager) first. Local-checkout alternative: `uvx --from <path-to-mlstack> mlstack init`.
+- **The repo is public.** No git credentials are needed. Local-checkout alternative: `uvx --from <path-to-mlstack> mlstack init`.
 - **Idempotent adopt-or-create**: an existing mlstack project is adopted, a fresh directory is scaffolded new. Init never touches existing user code.
 - Creates an optional uv `.venv` (`--no-venv` to skip), runs the validator, and prints the per-harness install commands.
 - **Git is opt-in (`--git-init`)**: on a non-git target, init without the flag warns and prints the exact commands; with the flag it runs `git init -b main`, writes kind-aware ignores, and makes an initial commit honoring them — **never pushes**. `data/` is split by kind: identity files (ratings, splits, rosters) are committed, large corpora are ignored and hash-pinned. Adding ignores does not unstage already-indexed files — rebuild with `git rm -r --cached .` and re-commit.
@@ -27,13 +29,13 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 
 ## Install the plugin (per harness)
 
-The repo is its own marketplace (`.claude-plugin/marketplace.json`, marketplace `mlstack`, plugin source `./`). All git-based installs use your existing git credentials (private repo).
+The repo is its own marketplace (`.claude-plugin/marketplace.json`, marketplace `mlstack`, plugin source `./`). The repo is **public** — git-based installs need no credentials.
 
 | Harness | Install |
 |---|---|
 | Claude Code | `claude plugin marketplace add Epulruse/mlstack` then `claude plugin install mlstack@mlstack` |
 | Codex CLI | `codex plugin marketplace add Epulruse/mlstack` then install/enable in the `/plugins` TUI |
-| Qwen Code | `qwen extensions install Epulruse/mlstack` |
+| Qwen Code | `qwen extensions install Epulruse/mlstack:mlstack` |
 | Gemini CLI | `gemini extensions install https://github.com/Epulruse/mlstack` |
 | Antigravity CLI (`agy`) | `agy plugin install https://github.com/Epulruse/mlstack` |
 | Grok Build (Cursor) | `grok plugin install Epulruse/mlstack --trust` |

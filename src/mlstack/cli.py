@@ -61,11 +61,11 @@ def _print_install_commands(repo: str) -> None:
     url = f"https://github.com/{repo}"
     print()
     print("Install the mlstack plugin in your harness")
-    print(f"(private repo {repo}: git credentials required, e.g. `gh auth login`):")
+    print(f"(public repo {repo}: no git credentials needed):")
     print(f"  claude plugin marketplace add {repo}")
     print("  claude plugin install mlstack@mlstack")
     print(f"  codex plugin marketplace add {repo}   # then install via /plugins TUI")
-    print(f"  qwen extensions install {repo}")
+    print(f"  qwen extensions install {repo}:mlstack")
     print(f"  gemini extensions install {url}")
     print(f"  agy plugin install {url}")
     print(f"  grok plugin install {repo} --trust")

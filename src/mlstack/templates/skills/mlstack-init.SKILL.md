@@ -29,7 +29,7 @@ Run from the repo root:
 uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 ```
 
-- **Private repo:** the git fetch needs credentials — `gh auth login` (or an existing git credential helper) first.
+- **Public repo:** the git fetch needs no credentials.
 - **Local-checkout fallback:** `uvx --from <local mlstack path> mlstack init`.
 - **Last resort (no uv / no network):** copy manually from the bundled `experiment-tree-workflow` skill — its `protocols/` and `scripts/` are the canonical, self-contained init source.
 
@@ -56,6 +56,6 @@ python scripts/validate.py
   - Antigravity: `agy plugin install https://github.com/Epulruse/mlstack`
   - Grok Build: `grok plugin marketplace add Epulruse/mlstack` then `grok plugin install mlstack@mlstack --trust`
 
-  (Private repo: each harness uses your existing git credentials.)
+  (Public repo: no git credentials needed.)
 
 **Keep all state project-local.** Never write to the user home directory; everything the workflow needs lives in repo files.
