@@ -127,13 +127,19 @@ co-changes, claim the combined intervention works, and proceed as usual.
 
 ## Strength selection
 
-Strength = the degree to which the prior can be overturned by data.
+**Prior strength: the degree to which the prior constrains the model's learning process.**
+How a prior should enter the model is decided by two separate factors: our confidence that
+it holds, and whether the current data can independently recover the information.
 
-- High confidence, and the data cannot easily learn it on its own → hard channel.
-- Medium or low confidence → pilot in a soft channel first. A wrong hard prior is a
-  long-term dead end.
+- High confidence, and the data cannot easily recover it → hard channel (hardcode).
+- High confidence, but the data can recover it → soft constraint or inductive bias.
+- Low confidence → never an inviolable structural constraint; pilot in a soft channel
+  first. A wrong hard prior is a long-term dead end.
 - A soft prior can be overridden by data — that is its advantage, suited to priors that hold
   only approximately.
+
+Falsifiability is a testing property of a hypothesis; constraint strength is a model-design
+decision. Do not define one in terms of the other.
 
 **The highest use of a hard constraint is to make the failure mode unrepresentable.**
 Shape: decompose the output into a base branch and a residual branch; force the residual to
