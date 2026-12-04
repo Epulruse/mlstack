@@ -42,6 +42,7 @@ from textual.widgets import DataTable, Footer, Header, Input, Static, Tree
 # never shell out). Both scripts live in scripts/, so this import works when the
 # viewer is invoked as `python scripts/viewer.py` from repo root.
 from validate import scan, external_temp, FileSnapshot, Finding, BLOCKING, ADVISORY
+from run_receipts import ReceiptError, node_view
 from viewer_graph import graph_html
 
 # UI localization (chrome only). make_t(lang) -> t(key, **kw); resolve_lang(None)
@@ -340,6 +341,7 @@ def _read_yaml(files: FileSnapshot, path: Path, errors: list, label: str):
 def scan_store(root: Path, tr=None) -> Store:
     """Read the topology and capture file bytes for validator reuse; never read runs/."""
     t0 = time.perf_counter()
+    root = Path(root).resolve()
     store = Store(root=root)
     files = store.files
     for d in files.paths(root / "experiments", "*", directories=True):
@@ -351,6 +353,12 @@ def scan_store(root: Path, tr=None) -> Store:
         nid = rec.get("id")
         if not isinstance(nid, str) or not nid:
             nid = d.name
+        try:
+            rec = node_view(root, d.name, rec, files)
+        except (ReceiptError, OSError) as exc:
+            store.errors.append((nid, str(exc)))
+            rec = {key: rec[key] for key in ("id", "title", "analysis") if key in rec}
+            rec["status"] = "receipt-error"
         title, status = rec.get("title"), rec.get("status")
         store.nodes[nid] = Node(id=nid, title=title if isinstance(title, str) else nid,
                                 status=status if isinstance(status, str) else "planned",

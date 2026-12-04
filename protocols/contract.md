@@ -10,7 +10,7 @@ The **Execution Contract** is the thin, harness-neutral convention that makes an
 
 - Keep the contract **domain-neutral / general-purpose**. It is a pure file/CLI convention plus the reference template below. The calibration project (music emotion recognition) is context only — never narrow the contract to it.
 - Do not require an SDK or a runner API. A shared runner + per-node configs, or per-node scripts, are both fine; code structure is free.
-- Read records as YAML with `safe_load` semantics (see `store.md`); `metrics.json` is the single JSON exception fixed by this contract. The agent is the sole text-writer of records — no program does load→dump (`store.md`). The entrypoint only **reads** its config and **writes** `metrics.json` / artifacts.
+- Read YAML records with `safe_load` semantics (see `store.md`); execution output and sealed receipts are JSON. The agent is the sole YAML writer — no program does load→dump. The entrypoint only **reads** its config and **writes** `metrics.json` / artifacts.
 
 ## 2. Input: the self-contained Frozen Config
 
@@ -105,6 +105,43 @@ Example:
 python src/run_ridge.py --config experiments/n012-ridge-l2/config.yaml --out runs/n012-ridge-l2
 ```
 
+### Optional local runner
+
+From the project root, use the equivalent installed `mlstack` subcommands or invoke the
+scaffolded helper with a Python that has PyYAML. This does not change the Execution Contract.
+
+| Command after `python scripts/run_workflow.py` | Behavior |
+|---|---|
+| `doctor --smoke <config.yaml> [--timeout 30]` | Smoke-test a trusted, cheap config without Git, a Decision, or an initialized store. Passes a temporary absolute `--out` outside the project; use entrypoints that accept it. The helper cleans the output; it is **not a sandbox** for the entrypoint and does not undo its side effects. The timeout covers the direct subprocess. |
+| `run <node-id> [--timeout SECONDS]` | Execute a node already marked `running` and explicitly included in the latest authorizing Decision's targets. Checks Findings, available allowance, and failed Gates on direct parents; it does not interpret preregistration prose. Uses the canonical, ignored `runs/<node-id>/` once. |
+| `seal <node-id> [--include-patch]` | Publish verified bytes to `experiments/<id>/receipt.json` and return a `receipt.sha256` reference for the agent to record. Rechecks the declared local artifact hashes. If dirty, review the local patch and pass `--include-patch` to publish it too. Does not edit YAML or commit. |
+| `resume [<node-id>] --json` | Inspect the Decision and run states: `running` (active runner), `ready_to_seal` (local terminal receipt), `ready_to_record` (sealed receipt awaiting YAML link), or `recorded`. `unknown` means missing, interrupted, or conflicting evidence. Old v1 local receipts may still suggest legacy fields. Never retries or writes. |
+
+Execution commands default to the project's `.venv` when present, otherwise the helper's
+interpreter (`--python` overrides this). The local terminal receipt records outcome, timestamps,
+config hash, Git anchor, fingerprint and successful metrics. After `seal`, use `record_patch`
+and `remove_fields` from its JSON output: retain decision, title and analysis in YAML, but
+remove `status: running` and any `out_dir`. The sealed outcome derives `done` or `failed`.
+A failed Gate is still `done` on successful execution. Run the validator after recording. If the
+runner itself is killed before it records an outcome, a child may still be alive: inspect it
+and its artifacts; the helper will not infer success or retry from `metrics.json` alone.
+
+The helper's dirty snapshot includes non-ignored untracked files. **Review it before sealing
+or committing it**, especially in a public repo. Do not edit code or Frozen Config while running.
+Sealed receipts are the sole source of execution facts for receipt-backed nodes; no viewer,
+validator, or downstream reader needs the ignored directory to retrieve those facts.
+
+### Pinning an earlier execution
+
+Declare `receipt_artifacts: [artifacts/path/to/output]` in the producer's Frozen Config for
+large outputs whose checksums belong in its receipt. They remain in `runs/`, not Git. A consumer
+can declare `data.receipts: {control: {node: n001-control, sha256: <receipt SHA-256>}}` and call
+`read_input_receipt(project_root, ref)` from `scripts/run_receipts.py`. Read `metrics` and
+`artifact_sha256` directly from the result. If consuming artifact bytes, check them against that
+map. Do not separately pin or copy the same metric values or artifact hashes into YAML. Add the
+exact reference before the consumer enters `running`; outcome-relative decision rules still
+need to be preregistered before the control executes.
+
 ## 4. Output: the out directory
 
 ### `metrics.json`
@@ -125,8 +162,8 @@ Example:
 ### Adapter rules
 
 - The **entrypoint adapter** flattens nested panels and long-format CSV into the flat namespace. The contract never reads CSV and never understands panels.
-- `<panel>.<segment>.<metric>` is a **recommended template, not a contract rule**; `segment` is domain-chosen (`split`, `source`, `library`). A non-MER domain may have no panels at all.
-- `metrics.json` is the authority; the node record copies it in (`store.md`). CSV and plots stay as artifacts.
+- `<panel>.<segment>.<metric>` is a **recommended template, not a contract rule**; `segment` is domain-chosen (`split`, `source`, `library`). Some projects have no panels at all.
+- The entrypoint emits `metrics.json`; the sealed receipt is the durable source for receipt-backed nodes. Only legacy inline records copy metrics into YAML (`store.md`). CSV and plots stay as artifacts.
 
 ### `artifacts/` and logs
 
@@ -385,6 +422,6 @@ This protocol sits **above** the thin `data` field, never inside it; the contrac
 ## 12. Holdout / support norms (entrypoint-side `require()`)
 
 - Enforce support/roster identity **entrypoint-side via structural `require()` checks** — train/test family overlap, roster equality, cross-model ratings-support identity — and **emit the support/overlap diagnostics**.
-- Stay **domain-neutral**: the calibration project's guards are the **calibration precedent, not the rule text**. The workflow cannot mandate MER-specific rules as substrate.
+- Stay **domain-neutral**: a project's calibration guards are examples, not rules imposed by the workflow.
 - **Support/roster is not stored as identity** — it is derivable from identity + code; storing it would create a second authority. Because identity includes holdout assignments, a violation is conspicuous at comparison time (§10).
 - The validator stays **zero-domain-knowledge**; the entrypoint-side `require()` is the primary, stronger mechanism (it checks runtime support, not just declared files). See `store.md` for the declined declared-overlap check.

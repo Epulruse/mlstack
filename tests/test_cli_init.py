@@ -21,7 +21,7 @@ from mlstack import cli, scaffold
 
 PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md",
                  "packaging.md")
-SCRIPT_FILES = ("validate.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
+SCRIPT_FILES = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 SEED_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md", "PROJECT.md")
 METHODOLOGY_FILES = ("SKILL.md", "PRIORS.md", "NULLS.md", "PROTOCOL.md")
 
@@ -266,9 +266,20 @@ class ScaffoldTest(unittest.TestCase):
         # Validator fell back to sys.executable and still ran.
         self.assertEqual(report.validator_code, 0, report.validator_output)
 
+    def test_new_environment_installs_viewer_only_on_request(self):
+        for with_viewer in (False, True):
+            with self.subTest(with_viewer=with_viewer), \
+                    mock.patch.object(scaffold.shutil, "which", return_value="uv"), \
+                    mock.patch.object(scaffold.subprocess, "run", return_value=mock.Mock(returncode=0)) as process:
+                report = scaffold.InitReport(target=self.target)
+                scaffold._env(self.target, False, report, with_viewer=with_viewer)
+                install = process.call_args.args[0]
+                self.assertIn("pyyaml>=6.0.4", install)
+                self.assertEqual("textual==8.2.8" in install, with_viewer)
+
     def test_existing_venv_kept(self):
         (self.target / ".venv").mkdir()
-        report = scaffold.init(self.target, no_venv=False)
+        report = scaffold.init(self.target, with_viewer=True)
         self.assertIn("kept existing .venv", report.env)
         self.assertEqual(list((self.target / ".venv").iterdir()), [])
 

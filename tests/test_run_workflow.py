@@ -1,0 +1,250 @@
+"""Run the real CLI in disposable projects; never write the dogfood store."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import yaml
+from mlstack.templates.scripts.run_receipts import read_input_receipt
+
+import test_contract_smoke as fixture_store
+from test_contract_smoke import CONFIG, DECISION, REPO_ROOT, git
+
+
+SCRIPT = REPO_ROOT / "scripts/run_workflow.py"
+NODE = "n001-synth-baseline"
+DECISION_ID = "d001-launch"
+
+
+class RunWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        fixture = fixture_store.ContractSmoke()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        self.root = fixture.tmp
+        self.directory = self.root / "experiments" / NODE
+        self.out = self.root / "runs" / NODE
+        self.receipt = self.out / "receipt.json"
+        self.config = self.directory / "config.yaml"
+        self.node_path = self.directory / "node.yaml"
+        self.entrypoint = self.root / "src" / "run_synth.py"
+
+    def command(self, *args, module=False):
+        prefix = ["-m", "mlstack.cli"] if module else [str(SCRIPT)]
+        return [sys.executable, "-B", *prefix, *args]
+
+    def call(self, *args, expected=0, module=False):
+        result = subprocess.run(self.command(*args, module=module), cwd=self.root,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result
+
+    def recovery(self):
+        return json.loads(self.call("resume", NODE, "--json").stdout)
+
+    def write_node(self, **fields):
+        self.node_path.write_text(yaml.safe_dump({"id": NODE, "title": "Synthetic", "config_ref": "config.yaml",
+                                                  "created_at": "2026-12-01T10:01:00Z", **fields}), encoding="utf-8")
+
+    def approve(self, *, failing_gate=False):
+        self.directory.mkdir()
+        self.config.write_text(CONFIG.replace("rmse_budget: 0.5", "rmse_budget: 0.0") if failing_gate else CONFIG,
+                               encoding="utf-8")
+        self.write_node(status="planned")
+        (self.root / "decisions" / (DECISION_ID + ".yaml")).write_text(DECISION, encoding="utf-8")
+        git(self.root, "add", "--", "experiments", "decisions")
+        git(self.root, "commit", "-m", "BDP d001: extend synthetic baseline")
+        self.write_node(status="running", decision=DECISION_ID)
+
+    def test_smoke_requires_no_store_git_or_viewer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bare = Path(directory)
+            for name in ("src", "data"):
+                shutil.copytree(self.root / name, bare / name)
+            config = bare / "smoke.yaml"
+            config.write_text(CONFIG, encoding="utf-8")
+            before = sorted(str(path.relative_to(bare)) for path in bare.rglob("*"))
+            results = subprocess.run(self.command("doctor", "--smoke", "smoke.yaml", module=True),
+                                     cwd=bare, check=True, capture_output=True, text=True, timeout=30)
+            self.assertEqual(json.loads(results.stdout)["metrics"]["gate.rmse_budget"], 1)
+            self.assertEqual(sorted(str(path.relative_to(bare)) for path in bare.rglob("*")), before)
+
+    def test_smoke_times_out(self):
+        self.entrypoint.write_text("import time\ntime.sleep(10)\n", encoding="utf-8")
+        (self.root / "smoke.yaml").write_text(CONFIG, encoding="utf-8")
+        report = self.call("doctor", "--smoke", "smoke.yaml", "--timeout", "0.15", expected=1)
+        self.assertEqual(json.loads(report.stdout)["failure"], "timeout")
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_nested_entrypoint_can_import_project_receipt_reader(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        shutil.copyfile(SCRIPT.parent / "run_receipts.py", scripts / "run_receipts.py")
+        self.entrypoint.write_text(
+            "import json, sys\nfrom pathlib import Path\n"
+            "from scripts.run_receipts import read_input_receipt\n"
+            "assert callable(read_input_receipt)\n"
+            "Path(sys.argv[-1], 'metrics.json').write_text(json.dumps({'metrics': {'smoke.import': 1}}))\n",
+            encoding="utf-8",
+        )
+        (self.root / "smoke.yaml").write_text(CONFIG, encoding="utf-8")
+        report = self.call("doctor", "--smoke", "smoke.yaml")
+        self.assertEqual(json.loads(report.stdout)["metrics"]["smoke.import"], 1)
+
+    def test_terminal_receipt_recovers_with_node_still_running(self):
+        self.approve(failing_gate=True)
+        (self.root / "src" / "new_code.py").write_text("VALUE = 42\n", encoding="utf-8")
+        node_before, config_before = self.node_path.read_bytes(), self.config.read_bytes()
+        git_dir = self.root / ".git"
+        git_before = {path.relative_to(git_dir): path.read_bytes() for path in git_dir.rglob("*") if path.is_file()}
+        self.call("run", NODE)
+        self.assertEqual(self.node_path.read_bytes(), node_before)
+        self.assertEqual(self.config.read_bytes(), config_before)
+        self.assertEqual({path.relative_to(git_dir): path.read_bytes() for path in git_dir.rglob("*") if path.is_file()}, git_before)
+        self.assertIn(b"src/new_code.py", (self.out / "patch.diff").read_bytes())
+        report = self.recovery()
+        self.assertEqual(report["decision"]["reserved"], 1)
+        self.assertEqual(report["decision"]["unreserved"], 0)
+        state, = report["nodes"]
+        self.assertEqual(state["state"], "ready_to_seal")
+        self.assertEqual(state["failed_gates"], ["gate.rmse_budget"])
+        self.assertEqual(state["outcome"], "done")
+        self.assertEqual(self.call("run", NODE, expected=2).stderr.count("never rerun"), 1)
+        self.call("seal", NODE, expected=2)
+        patch = json.loads(self.call("seal", NODE, "--include-patch").stdout)["record_patch"]
+        self.assertEqual(set(patch), {"receipt"})
+        shutil.rmtree(self.out)
+        self.assertEqual(self.recovery()["nodes"][0]["state"], "ready_to_record")
+        self.assertIn("never rerun", self.call("run", NODE, expected=2).stderr)
+        self.write_node(decision=DECISION_ID, **patch)
+        subprocess.run([sys.executable, "-B", str(REPO_ROOT / "scripts/validate.py")], cwd=self.root,
+                       check=True, capture_output=True, timeout=30)
+        self.assertEqual(self.recovery()["nodes"][0]["state"], "recorded")
+        self.assertEqual(read_input_receipt(self.root, {"node": NODE, **patch["receipt"]})["metrics"]["gate.rmse_budget"], 0)
+        self.write_node(decision=DECISION_ID, metrics={"gate.rmse_budget": 1}, **patch)
+        result = subprocess.run([sys.executable, "-B", str(REPO_ROOT / "scripts/validate.py")], cwd=self.root,
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("execution-receipt", result.stdout)
+        self.write_node(decision=DECISION_ID, **patch)
+        published = self.directory / "receipt.json"
+        published.write_bytes(published.read_bytes() + b"\n")
+        self.assertEqual(self.recovery()["nodes"][0]["state"], "unknown")
+
+    def test_receipt_distinguishes_active_and_interrupted_runner(self):
+        self.approve()
+        self.entrypoint.write_text('''import time
+from pathlib import Path
+deadline = time.monotonic() + 3
+while not Path("child-stop").exists() and time.monotonic() < deadline:
+    time.sleep(0.03)
+''', encoding="utf-8")
+        with subprocess.Popen(self.command("run", NODE, "--timeout", "5"), cwd=self.root,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+            try:
+                deadline = time.monotonic() + 5
+                while not self.receipt.exists() and proc.poll() is None and time.monotonic() < deadline:
+                    time.sleep(0.03)
+                self.assertTrue(self.receipt.is_file())
+                self.assertEqual(self.recovery()["nodes"][0]["state"], "running")
+                proc.kill()
+                proc.wait(timeout=5)
+                self.assertEqual(self.recovery()["nodes"][0]["state"], "unknown")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                (self.root / "child-stop").touch()
+                if sys.platform == "win32":
+                    deadline = time.monotonic() + 5
+                    log = self.out / "run.err.log"
+                    while log.exists():
+                        try:
+                            log.unlink()
+                        except PermissionError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(0.04)
+
+    def test_metrics_bytes_drift_cannot_be_recorded(self):
+        self.approve()
+        self.call("run", NODE)
+        (self.out / "metrics.json").write_text('{"metrics":{"gate.rmse_budget":0}}', encoding="utf-8")
+        recovered = self.recovery()["nodes"][0]
+        self.assertEqual(recovered["state"], "unknown")
+        self.assertNotIn("record_patch", recovered)
+
+    def test_invalid_contract_result_is_recordable_failure(self):
+        self.approve()
+        self.entrypoint.write_text('''import sys
+from pathlib import Path
+Path(sys.argv[-1], "metrics.json").write_text('{"metrics":{"gate.shape":2}}')
+''', encoding="utf-8")
+        self.call("run", NODE, expected=1)
+        recovery = self.recovery()["nodes"][0]
+        self.assertEqual(recovery["outcome"], "failed")
+        self.assertIn("must be 0 or 1", recovery["failure"])
+
+    def test_git_checkout_and_viewer_use_only_published_facts(self):
+        self.approve()
+        shutil.copyfile(REPO_ROOT / "experiments/.gitattributes", self.root / "experiments/.gitattributes")
+        git(self.root, "config", "core.autocrlf", "true")
+        self.call("run", NODE)
+        sealed = json.loads(self.call("seal", NODE, "--include-patch").stdout)
+        self.write_node(decision=DECISION_ID, **sealed["record_patch"])
+        git(self.root, "add", "--", "experiments")
+        git(self.root, "commit", "-m", "Publish receipt in fixture")
+        with tempfile.TemporaryDirectory() as parent:
+            checkout = Path(parent) / "checkout"
+            git(self.root, "-c", "core.autocrlf=true", "clone", "--no-local", str(self.root), str(checkout))
+            self.assertFalse((checkout / "runs").exists())
+            subprocess.run([sys.executable, "-B", str(REPO_ROOT / "scripts/validate.py")], cwd=checkout,
+                           check=True, capture_output=True, timeout=30)
+            report = subprocess.run([*self.command("resume", "--json")], cwd=checkout,
+                                    check=True, capture_output=True, timeout=30)
+            self.assertEqual(json.loads(report.stdout)["nodes"][0]["state"], "recorded")
+            probe = subprocess.run([
+                sys.executable, "-B", "-c", "import sys; from pathlib import Path; "
+                "sys.path.insert(0, sys.argv[1]); import viewer; "
+                "node = viewer.scan_store(Path.cwd()).nodes[sys.argv[2]]; "
+                "assert node.status == 'done' and node.primary_value is not None", str(SCRIPT.parent), NODE,
+            ], cwd=checkout, capture_output=True, text=True, timeout=30)
+            self.assertEqual(probe.returncode, 0, probe.stdout + probe.stderr)
+
+    def test_declared_artifact_drift_cannot_be_sealed(self):
+        self.approve()
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write("\nreceipt_artifacts: [artifacts/predictions.txt]\n")
+        source = self.entrypoint.read_text(encoding="utf-8").replace(
+            '    print(f"synth run',
+            '    (out / "artifacts").mkdir()\n'
+            '    (out / "artifacts/predictions.txt").write_text("original", encoding="utf-8")\n'
+            '    print(f"synth run',
+        )
+        self.entrypoint.write_text(source, encoding="utf-8")
+        self.call("run", NODE)
+        (self.out / "artifacts/predictions.txt").write_text("tampered", encoding="utf-8")
+        self.assertIn("artifact contents differ", self.call("seal", NODE, "--include-patch", expected=2).stderr)
+        self.assertFalse((self.directory / "receipt.json").exists())
+        self.assertFalse((self.directory / "patch.diff").exists())
+
+    def test_refuses_without_decision_or_remaining_allowance(self):
+        self.approve()
+        self.write_node(status="running")
+        self.assertIn("latest Decision", self.call("run", NODE, expected=2).stderr)
+        self.write_node(status="running", decision=DECISION_ID)
+        second = self.root / "experiments" / "n002-other"
+        second.mkdir()
+        (second / "node.yaml").write_text("id: n002-other\nstatus: running\ndecision: d001-launch\n", encoding="utf-8")
+        self.assertIn("Run Allowance exhausted", self.call("run", NODE, expected=2).stderr)
+        self.assertFalse(self.out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

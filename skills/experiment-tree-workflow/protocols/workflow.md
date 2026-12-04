@@ -45,8 +45,8 @@ Vocabulary authority: [GLOSSARY.md](../GLOSSARY.md). Use its terms exactly.
   [packaging.md](packaging.md).
 - Read every structured record as YAML with `safe_load` semantics: use **`CSafeLoader` when
   available, falling back to `SafeLoader`; never the full Loader**.
-- You (the agent) are the **sole text-writer** of the store. Author and edit records as text
-  with file tools. **No program ever does load→dump.** The Viewer and the validator only read.
+- You (the agent) are the sole **YAML text-writer** of the store. The execution helper seals
+  machine-generated receipt JSON separately and never edits YAML. The Viewer and validator only read.
 - Work on a **single `main` branch, linear history**. The **node store is the topology
   authority**; git is only the code-snapshot mechanism, never a second authority.
 - **Precondition:** the repo must have **at least one commit before the first execution**, or
@@ -168,6 +168,11 @@ This is how an interrupted session resumes.
 
 If no Decision exists yet, there is nothing to resume — proceed to **Propose**.
 
+When using the optional receipt runner, start with `python scripts/run_workflow.py resume --json`.
+It reports the latest Decision's used and reserved Run Allowance, node/receipt status, failed
+Gates, and reviewable record fields. Then complete Orient normally (including the Comparable
+Set and project facts). It never executes anything. See [contract.md](contract.md#optional-local-runner).
+
 ### 2. Propose (proposer)
 
 - Consume **current best together with its Comparable Set definition**.
@@ -244,7 +249,10 @@ read-only evidence lens; see [viewer.md](viewer.md)).
   ([contract.md](contract.md) §2). A `prune`/`merge` resting on deterministic evidence
   therefore uses the recorded `override` path (human judgement), as the bar already requires.
 
-**The human picks action + targets and grants allowance.** Then:
+**The human picks action + targets and grants allowance**, or explicitly delegates those choices
+to the driving agent for a specified study. Under delegation the driving agent names the nodes,
+sets a bounded allowance before compute, and records the original scope of human authorization;
+an executor never grants itself more budget. Then:
 
 1. The **recorder writes the Decision** `decisions/dNNN-slug.yaml` (own monotonic sequence, one
    per BDP) with fields: `action` (`extend`/`prune`/`merge`/`stop`), `targets` (node ids),
@@ -258,7 +266,7 @@ read-only evidence lens; see [viewer.md](viewer.md)).
      need no resolution, and never count as `confirmed` evidence. Free prose (basis /
      direction reasoning) still belongs in the proposal prose and `override`, not in
      `evidence`.
-2. **git commit** the store state (Decision + new planned nodes + Comparisons + analysis).
+2. When authorized to commit, **git commit** the store state (Decision + new planned nodes + Comparisons + analysis).
    **The commit message references `dNNN`**, so `git log --grep dNNN` anchors Decision→commit.
 
 Commit **at Branch Decision Points, not per node**. No per-node tags. The human's choice lives
@@ -267,6 +275,12 @@ Commit **at Branch Decision Points, not per node**. No per-node tags. The human'
 ### 4. Execute (executor)
 
 Per approved node + pre-registered continuations **within allowance**:
+
+The optional `python scripts/run_workflow.py run <node-id>` wraps execution steps 2–4 below.
+The agent must record the human's Decision, list the node in its `targets`, and write the
+node as `running` first. The helper executes exactly that node, not its continuations, and
+leaves a local receipt instead of editing the store. The underlying manual contract remains
+supported, including cases not covered by the helper's stricter checks.
 
 1. **Freeze the config** as the node enters `running` (identity + config + parents freeze).
 2. **Capture `code_ref`** = HEAD sha at execution start + dirty patch:
@@ -303,9 +317,11 @@ the entrypoint for the new node.
 
 ### 5. Record (recorder; hand-written text, no load→dump)
 
-1. Write the node record: **metrics copied in** from `metrics.json`, `code_ref`, `status`,
-   `decision` ref; compute `config_hash`/`fingerprint` per the [store.md](store.md) canonical
-   formulas. **Single writer at a time.**
+1. With the runner, review the dirty patch for private material, then use `seal <node-id>`
+   (`--include-patch` if dirty) and record only the returned `receipt.sha256` alongside the
+   node's decision, title and analysis. Remove the transient `running` state. The reader
+   derives the terminal outcome and metrics; do not copy execution facts into node YAML.
+   Existing legacy nodes remain supported; the manual fallback uses their inline format.
 2. **Run the validator after every store write** (all record kinds — Experiment Node /
    Decision / Comparison / Dataset Version):
 

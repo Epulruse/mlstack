@@ -1,13 +1,17 @@
 """``mlstack`` command line.
 
 Subcommands:
-    mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]
+    mlstack init [TARGET] [--force] [--no-venv | --with-viewer] [--git-init] [--repo OWNER/REPO]
         Idempotent, non-destructive project scaffolding (mlstack.scaffold).
         On a non-git target, warns with the bootstrap commands unless
         --git-init opts into git init -b main + an initial commit honoring
         .gitignore (never pushes).
     mlstack build [--check]
         Plugin artifact build, dispatched lazily to mlstack.build.run(argv).
+    mlstack doctor --smoke CONFIG | mlstack run NODE | mlstack resume [NODE] [--json]
+        Project contract smoke, execution receipt, and read-only recovery.
+    mlstack seal NODE [--include-patch]
+        Publish the durable evidence for a completed run.
 """
 from __future__ import annotations
 
@@ -17,13 +21,13 @@ from pathlib import Path
 
 from mlstack import scaffold
 from mlstack.scaffold import DEFAULT_REPO
+from mlstack.templates.scripts import run_workflow
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mlstack",
-        description="Experiment Tree Workflow — scaffold research projects "
-                    "and build the harness-native plugin.")
+        description="Experiment Tree Workflow — scaffold, execute, and inspect research projects.")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_init = sub.add_parser(
@@ -33,8 +37,10 @@ def _parser() -> argparse.ArgumentParser:
     p_init.add_argument("--force", action="store_true",
                         help="overwrite existing files that differ from the "
                              "canonical templates (default: preserve them)")
-    p_init.add_argument("--no-venv", action="store_true",
-                        help="skip .venv creation via uv")
+    env = p_init.add_mutually_exclusive_group()
+    env.add_argument("--no-venv", action="store_true", help="skip .venv creation via uv")
+    env.add_argument("--with-viewer", action="store_true",
+                     help="include Textual when creating a new .venv (never modify an existing one)")
     p_init.add_argument("--git-init", action="store_true",
                         help="on a non-git target: git init -b main + initial "
                              "commit of the existing tree honoring .gitignore "
@@ -46,6 +52,7 @@ def _parser() -> argparse.ArgumentParser:
     p_build = sub.add_parser("build", help="build plugin artifacts")
     p_build.add_argument("--check", action="store_true",
                          help="check only; do not write artifacts")
+    run_workflow.add_commands(sub)
     return parser
 
 
@@ -76,7 +83,8 @@ def _print_install_commands(repo: str) -> None:
 
 def _init(args: argparse.Namespace) -> int:
     report = scaffold.init(Path(args.target), force=args.force,
-                           no_venv=args.no_venv, git_init=args.git_init)
+                           no_venv=args.no_venv, git_init=args.git_init,
+                           with_viewer=args.with_viewer)
     print(f"mlstack init: {report.target}")
     _print_list("created", report.created)
     _print_list("skipped (identical)", report.skipped)
@@ -114,7 +122,8 @@ def _init(args: argparse.Namespace) -> int:
     print()
     print("Next steps:")
     print("  1. Read protocols/workflow.md and follow it.")
-    print("  2. Launch the viewer from the project root: python scripts/viewer.py")
+    print("  2. Optional: install Textual in the project environment (or init a new .venv")
+    print("     with --with-viewer), then launch: python scripts/viewer.py")
     print(r"     (Windows repo venv: .venv\Scripts\python.exe scripts\viewer.py)")
     return 0
 
@@ -135,7 +144,7 @@ def main(argv: list[str] | None = None) -> int:
         return _init(args)
     if args.command == "build":
         return _build(args)
-    return 2
+    return run_workflow.dispatch(args)
 
 
 if __name__ == "__main__":

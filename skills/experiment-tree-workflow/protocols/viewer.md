@@ -64,7 +64,7 @@ Fidelity reference, not production code: a throwaway prototype (internal referen
   | 1000 | 3013 ms | 735 ms |
 
   The sub-second assumption **holds only with the C loader**. With it, no persistent index is needed even at 1000 nodes. The pure-Python fallback path is the **only** case where an index would ever be reconsidered.
-- **Lazy loading:** logs and artifacts under gitignored `runs/<id>/` (`run.log`, `run.err.log`, `artifacts/`, `metrics.json`) are **lazy-loaded on node detail, never part of the launch scan**. The node record is self-sufficient inside the repo (metrics copied in — `store.md`), so the comparison table scans all nodes without opening every out dir.
+- **Lazy loading:** logs and artifacts under gitignored `runs/<id>/` (`run.log`, `run.err.log`, `artifacts/`, `metrics.json`) are **lazy-loaded on node detail, never part of the launch scan**. Comparison uses the sealed receipt beside the node (or inline metrics for a legacy record). Invalid receipts show a Finding rather than silently using another metric source.
 
 ### Findings at launch
 

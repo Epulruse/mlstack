@@ -60,7 +60,7 @@ ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 
 SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult",
               "experiment-methodology")
-ROOT_SCRIPTS = ("validate.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
+ROOT_SCRIPTS = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 SEED_ROOT_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
 PROJECT_SKILL_COPIES = (
     ".agents/skills/experiment-tree-workflow/SKILL.md",
@@ -156,6 +156,7 @@ def plan(root: Path) -> dict[str, bytes]:
         out[f"scripts/{name}"] = (templates / "scripts" / name).read_bytes()
     for name in SEED_ROOT_FILES:
         out[name] = (templates / "seed" / name).read_bytes()
+    out["experiments/.gitattributes"] = (templates / "seed" / "experiment.gitattributes").read_bytes()
     project_skill = (templates / "seed" / "SKILL.project.md").read_bytes()
     for dest in PROJECT_SKILL_COPIES:
         out[dest] = project_skill

@@ -9,8 +9,10 @@ description = "Experiment Tree Workflow — personal ML-research agent workflow 
 requires-python = ">=3.12"
 dependencies = [
     "pyyaml>=6.0.4",
-    "textual==8.2.8",
 ]
+
+[project.optional-dependencies]
+viewer = ["textual==8.2.8"]
 
 [project.scripts]
 mlstack = "mlstack.cli:main"

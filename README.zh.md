@@ -21,9 +21,9 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 
 - **仓库已公开。** 无需 git 凭据。本地 checkout 替代方案：`uvx --from <path-to-mlstack> mlstack init`。
 - **幂等的「领养或新建」**：已有的 mlstack 项目会被领养，全新目录则新建脚手架。Init 绝不触碰既有用户代码。
-- 创建可选的 uv `.venv`（`--no-venv` 跳过），运行校验器，并打印各 harness 的安装命令。
+- 创建可选的 uv `.venv` 并安装 PyYAML（`--no-venv` 跳过，`--with-viewer` 额外装 Textual），运行校验器，并打印各 harness 的安装命令。已有环境不改动。
 - **Git 为可选项（`--git-init`）**：对非 git 目标，不带该标志的 init 会警告并打印确切命令；带上则执行 `git init -b main`，写入按种类区分的忽略规则，并做一次遵守这些规则的初始提交——**绝不推送**。`data/` 按种类拆分：身份文件（评分、切分、名册）入库，大语料被忽略并以哈希钉住。新增忽略规则不会把已入索引的文件移出暂存区——用 `git rm -r --cached .` 重建索引后重新提交。
-- 完整形式：`mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]`（`TARGET` 默认为当前目录）。
+- 完整形式：`mlstack init [TARGET] [--force] [--no-venv | --with-viewer] [--git-init] [--repo OWNER/REPO]`（`TARGET` 默认为当前目录）。
 
 **Agent 内替代方案：** 安装插件（见下），然后运行 `/mlstack-init`——它会探索仓库、与你确认计划、执行 init、校验并汇报。
 
@@ -55,6 +55,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 ## 日常使用
 
 - **驱动工作流：** 读 [`protocols/workflow.md`](protocols/workflow.md) 并照做。循环、角色（Roles）、分支决策点（Branch Decision Points）与运行配额（Run Allowances）都在那里；store/contract/viewer/packaging 细节按引用从同级文档取。
+- **试跑与恢复：** `mlstack doctor --smoke <config.yaml>` 在树外检查可信的运行契约；`mlstack run <node-id>` 执行获批节点，`mlstack seal <node-id>` 将持久回执封存在节点旁；`mlstack resume --json` 给出待关联的回执，不重跑、不改 YAML。也可用 `python scripts/run_workflow.py …`。见[本地运行工具](protocols/contract.md#optional-local-runner)。
 - **查看器（Viewer）**（实验树的只读 TUI 透镜），在仓库根目录运行：
 
   ```
@@ -94,7 +95,7 @@ mlstack/
 
 ```
 uv venv .venv --python 3.14.3
-uv pip install --python .venv\Scripts\python.exe -e .
+uv pip install --python .venv\Scripts\python.exe -e ".[viewer]"
 ```
 
 - **测试**（stdlib unittest）：`.venv\Scripts\python.exe -m unittest discover -s tests -v`

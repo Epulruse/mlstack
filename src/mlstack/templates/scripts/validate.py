@@ -27,6 +27,11 @@ from pathlib import Path
 
 import yaml
 
+if __package__:
+    from .run_receipts import ReceiptError, artifact_path, node_view, read_input_receipt
+else:
+    from run_receipts import ReceiptError, artifact_path, node_view, read_input_receipt
+
 BLOCKING = "blocking"
 ADVISORY = "advisory"
 
@@ -382,7 +387,7 @@ class _NodeRec:
 # --------------------------------------------------------------------------
 def scan(root: Path, *, files: FileSnapshot | None = None) -> list[Finding]:
     """Full-store read-only scan. root = repo root containing experiments/ etc."""
-    root = Path(root)
+    root = Path(root).resolve()
     files = files if files is not None else FileSnapshot()
     findings: list[Finding] = []
 
@@ -436,6 +441,11 @@ def scan(root: Path, *, files: FileSnapshot | None = None) -> list[Finding]:
             declared = rec.node.get("id")
             if isinstance(declared, str) and declared:
                 rec.id = declared
+            try:
+                rec.node = node_view(root, rec.dir_name, rec.node, files)
+            except (ReceiptError, OSError) as exc:
+                add(rec.id, "execution-receipt", BLOCKING, str(exc))
+                rec.node_ok = False
             status = rec.node.get("status")
             rec.status = status if isinstance(status, str) else None
         nodes_by_id.setdefault(rec.id, rec)
@@ -614,6 +624,24 @@ def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, file
 
         # -- dataset ref resolves --
         data = cfg.get("data")
+        inputs = data.get("receipts", {}) if isinstance(data, dict) else {}
+        artifacts = cfg.get("receipt_artifacts", [])
+        try:
+            if not isinstance(artifacts, list):
+                raise ReceiptError("receipt_artifacts must be a list")
+            for path in artifacts:
+                artifact_path(path)
+            if len(set(artifacts)) != len(artifacts):
+                raise ReceiptError("duplicate receipt artifact path")
+            if not isinstance(inputs, dict):
+                raise ReceiptError("data.receipts must be a mapping of named inputs")
+            for label, ref in inputs.items():
+                parent = ref.get("node") if isinstance(ref, dict) else None
+                if not _nonempty_str(label) or not isinstance(parent, str) or not _seq(parent) or not child_seq or _seq(parent) >= child_seq:
+                    raise ReceiptError("data.receipts must name a strictly earlier producer node")
+                read_input_receipt(root, ref, files)
+        except (ReceiptError, OSError) as exc:
+            add(rid, "receipt-input", BLOCKING, str(exc))
         dataset_ref = data.get("dataset") if isinstance(data, dict) else None
         if dataset_ref is not None:
             if not isinstance(dataset_ref, str) or not _registry_lookup(registry, dataset_ref):

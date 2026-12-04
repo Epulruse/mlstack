@@ -21,9 +21,9 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 
 - **The repo is public.** No git credentials are needed. Local-checkout alternative: `uvx --from <path-to-mlstack> mlstack init`.
 - **Idempotent adopt-or-create**: an existing mlstack project is adopted, a fresh directory is scaffolded new. Init never touches existing user code.
-- Creates an optional uv `.venv` (`--no-venv` to skip), runs the validator, and prints the per-harness install commands.
+- Creates an optional uv `.venv` with PyYAML (`--no-venv` to skip, `--with-viewer` to include Textual), runs the validator, and prints the per-harness install commands. Existing environments are not modified.
 - **Git is opt-in (`--git-init`)**: on a non-git target, init without the flag warns and prints the exact commands; with the flag it runs `git init -b main`, writes kind-aware ignores, and makes an initial commit honoring them — **never pushes**. `data/` is split by kind: identity files (ratings, splits, rosters) are committed, large corpora are ignored and hash-pinned. Adding ignores does not unstage already-indexed files — rebuild with `git rm -r --cached .` and re-commit.
-- Full form: `mlstack init [TARGET] [--force] [--no-venv] [--git-init] [--repo OWNER/REPO]` (`TARGET` defaults to the current directory).
+- Full form: `mlstack init [TARGET] [--force] [--no-venv | --with-viewer] [--git-init] [--repo OWNER/REPO]` (`TARGET` defaults to the current directory).
 
 **In-agent alternative:** install the plugin (below), then run `/mlstack-init` — it explores the repo, confirms the plan with you, runs init, verifies, and reports.
 
@@ -55,6 +55,7 @@ Notes:
 ## Daily use
 
 - **Drive the workflow:** read [`protocols/workflow.md`](protocols/workflow.md) and follow it. The loop, Roles, Branch Decision Points, and Run Allowances are all there; pull store/contract/viewer/packaging detail from the sibling docs as referenced.
+- **Execute and recover:** `mlstack doctor --smoke <config.yaml>` tests a trusted contract outside the tree. `mlstack run <node-id>` captures an approved execution; `mlstack seal <node-id>` publishes its durable receipt next to the node. `mlstack resume --json` reports what to link without retrying or editing YAML. These also work as `python scripts/run_workflow.py …`. See the [optional runner](protocols/contract.md#optional-local-runner).
 - **Viewer** (read-only TUI lens onto the Experiment Tree), from the repo root:
 
   ```
@@ -94,7 +95,7 @@ From the repo root (Windows cmd; POSIX uses `.venv/bin/python`):
 
 ```
 uv venv .venv --python 3.14.3
-uv pip install --python .venv\Scripts\python.exe -e .
+uv pip install --python .venv\Scripts\python.exe -e ".[viewer]"
 ```
 
 - **Tests** (stdlib unittest): `.venv\Scripts\python.exe -m unittest discover -s tests -v`

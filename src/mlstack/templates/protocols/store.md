@@ -37,7 +37,7 @@ Use **one directory per Experiment Node**. The freeze boundary is per-node, and 
 
 Rules:
 
-- **`runs/` is gitignored wholesale.** Copy metrics into the node record so the record is self-sufficient inside the repo even though its out dir is ignored (see [Node record](#3-node-record)).
+- **`runs/` is gitignored wholesale.** Seal execution facts next to the node so readers do not require local run outputs (see [Node record](#3-node-record)).
 - **Out dir ↔ node id is 1:1 and never reused.** Every re-run is a new node.
 - **No source copies inside node dirs.** Git is the snapshot mechanism; do not adopt a `source_snapshot/` practice of verbatim `.py` copies.
 - The optional root **`conclusions.md`** is an append-only **Conclusion** ledger convention, **not a record kind** (rules in [`workflow.md`](workflow.md)).
@@ -111,7 +111,16 @@ The node record (`experiments/nNNN-slug/node.yaml`) carries these fields:
 | `decision` | `dNNN` ref to the authorizing **Decision**; set when the node is approved/executed under a Decision. |
 | `analysis` | Agent prose, **mutable**. Exactly one `analysis` field — no separate notes. |
 
-**Copy metrics in, do not merely point at them.** The **Viewer**'s comparison table must scan all nodes without opening every out dir, and out dirs may be gitignored, so the node record must be self-sufficient inside the repo. `metrics.json` is the authority; artifacts and `run.log`/`run.err.log` stay in the out dir, referenced not copied. Metric-key rules (flat numeric namespace, null→omit, no `seed=mean` aggregate rows) belong to [`contract.md`](contract.md).
+The execution fields above describe the legacy inline form. For new receipt-backed runs the
+agent records `receipt: {sha256: <digest>}` instead, referencing the bytes of `receipt.json`
+beside `node.yaml`. This sealed receipt is the only authority for metrics, Gate results,
+timestamps, execution outcome, hashes and `code_ref`. The node keeps its ID, title, decision,
+analysis and other authored fields. Do not keep inline copies of execution facts or a terminal
+status; readers derive `done`/`failed` (an explicit human `pruned` override remains allowed).
+Keep the receipt, Frozen Config and any reviewed `patch.diff` together in Git. Preserve their
+bytes across checkouts (`experiments/.gitattributes`: mark these three file names `-text`).
+Local predictions, checkpoints, logs and raw `metrics.json` remain in ignored `runs/` and may
+be removed without erasing the sealed result. Old inline records do not need migration.
 
 **`parents` and `hypothesis` live only in the Frozen Config** — single source of truth. Read DAG edges from config; the node record does not duplicate them.
 
@@ -233,7 +242,7 @@ git apply patch.diff
 
 ## 6. Serialization
 
-**Every structured record is YAML, read with PyYAML `safe_load`.** The dirty-state patch is the exception in form: `patch.diff` is a git diff, **not YAML**. **JSON remains only where the contract fixed it (`metrics.json`).**
+**Agent-authored structured records are YAML**, read with PyYAML `safe_load`. `patch.diff` is a Git diff. `metrics.json` and the machine-generated sealed `receipt.json` are JSON.
 
 **HARD RULE — the agent authors and edits records as text; no program ever does load→dump.** PyYAML's two defects (comments dropped, `sort_keys=True` by default) only bite on programmatic rewrite. The agent is the **sole writer**, using file tools; the **Viewer**, the contract template, and the validator all **only read**. The recorder **Role** is agent text-writing (the driving agent or a delegated subagent), never program load→dump.
 

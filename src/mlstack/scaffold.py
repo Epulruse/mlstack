@@ -311,7 +311,7 @@ def _git_bootstrap(target: Path, git_init: bool, report: InitReport) -> None:
                   "(corpora/features/runs untracked; nothing pushed)")
 
 
-def _env(target: Path, no_venv: bool, report: InitReport) -> Path | None:
+def _env(target: Path, no_venv: bool, report: InitReport, *, with_viewer: bool) -> Path | None:
     """Provision .venv via uv; return its python iff created this run."""
     if no_venv:
         report.env = "skipped (--no-venv)"
@@ -332,16 +332,18 @@ def _env(target: Path, no_venv: bool, report: InitReport) -> Path | None:
         report.env = (f"uv venv failed (exit {proc.returncode}): "
                       f"{proc.stderr.strip()}")
         return None
+    dependencies = ["pyyaml>=6.0.4"]
+    if with_viewer:
+        dependencies.append("textual==8.2.8")
     proc = subprocess.run(
-        [uv, "pip", "install", "--python", str(python),
-         "pyyaml>=6.0.4", "textual==8.2.8"],
+        [uv, "pip", "install", "--python", str(python), *dependencies],
         cwd=target, capture_output=True, text=True,
         encoding="utf-8", errors="replace", env=_child_env())
     if proc.returncode != 0:
         report.env = (f"uv pip install failed (exit {proc.returncode}): "
                       f"{proc.stderr.strip()}")
         return None
-    report.env = "created .venv via uv; installed pyyaml>=6.0.4, textual==8.2.8"
+    report.env = "created .venv via uv; installed " + ", ".join(dependencies)
     return python
 
 
@@ -360,7 +362,7 @@ def _validate(target: Path, venv_python: Path | None,
 
 
 def init(target: Path | str, *, force: bool = False,
-         no_venv: bool = False, git_init: bool = False) -> InitReport:
+         no_venv: bool = False, git_init: bool = False, with_viewer: bool = False) -> InitReport:
     """Scaffold (or re-scaffold) an experiment-tree project at ``target``."""
     target = Path(target).resolve()
     target.mkdir(parents=True, exist_ok=True)
@@ -377,6 +379,8 @@ def init(target: Path | str, *, force: bool = False,
     for dirname in GITKEEP_DIRS:
         _copy_bytes(b"", target / dirname / ".gitkeep",
                     f"{dirname}/.gitkeep", force, report)
+    _copy_bytes((seed / "experiment.gitattributes").read_bytes(),
+                target / "experiments" / ".gitattributes", "experiments/.gitattributes", False, report)
 
     # Seed files (AGENTS.md gets marker-block merge semantics). PROJECT.md holds
     # user-recorded project facts once filled: it is ALWAYS preserved when
@@ -428,6 +432,6 @@ def init(target: Path | str, *, force: bool = False,
     # Git bootstrap after .gitignore so the initial commit honors ignores,
     # and before .venv provisioning so the venv never enters the index.
     _git_bootstrap(target, git_init, report)
-    venv_python = _env(target, no_venv, report)
+    venv_python = _env(target, no_venv, report, with_viewer=with_viewer)
     _validate(target, venv_python, report)
     return report
