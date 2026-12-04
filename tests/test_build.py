@@ -54,7 +54,7 @@ ANTIGRAVITY_KEYS = {
 }
 
 PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md", "packaging.md")
-HELPER_SCRIPTS = ("validate.py", "viewer.py", "viewer_i18n.py")
+HELPER_SCRIPTS = ("validate.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 VERSIONED_MANIFESTS = (
     "plugin.json",
     ".claude-plugin/plugin.json",

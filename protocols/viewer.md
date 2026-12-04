@@ -31,7 +31,7 @@ Fidelity reference, not production code: a throwaway prototype (internal referen
   ```
 
 - Python-first helper under `scripts/`, harness-neutral, no sh-specific syntax (`packaging.md`).
-- The refresh key **re-scans the file store and reports elapsed ms**.
+- The refresh key **re-scans the file store and reports elapsed ms**. Show the new tree first; run full validation in the background and report its time separately. Mark Findings as checking until validation for the current snapshot completes; never publish stale results. The validator CLI remains synchronous.
 
 ### Language / 语言
 
@@ -68,7 +68,7 @@ Fidelity reference, not production code: a throwaway prototype (internal referen
 
 ### Findings at launch
 
-- The launch scan **runs the validator checks by importing the same validator module** (`scripts/validate.py`) — one implementation, no launch subprocess.
+- The Viewer **runs the validator checks by importing the same validator module** (`scripts/validate.py`) — one implementation, no separate validator subprocess. Within a refresh they share in-memory YAML bytes and parsing results; Git checks batch commit lookups and verify patches with an isolated temporary Git index, not a checkout.
 - Render **Findings** conspicuously, **grouped by severity** (blocking / advisory), each carrying record id + rule name + detail.
 - **The Viewer never refuses to render.** It renders everything it can parse; a record that fails to parse or cannot be read is surfaced as a blocking Finding while the rest of the store still renders.
 - Findings are **derived, never persisted** — re-derived each scan, no second authority.
@@ -104,8 +104,16 @@ Run logs and the parent–child config diff were validated by the prototype and 
 | `r` | refresh — re-scan the store, report elapsed ms |
 | `f` | fold / unfold |
 | `c` | comparisons — open the Comparison records screen |
+| `/` | search all nodes by ID, title, or status, including folded and out-of-focus nodes; Enter reveals and selects |
+| `v` | browse and search all Findings; Enter jumps to a matching node, when available |
+| `Ctrl+Y` | copy the selected node ID or exact Finding from its lookup screen |
+| `g` | open the complete Experiment Graph in the default browser |
 | `enter` | select node |
 | `q` | quit |
+
+### Browser graph canvas
+
+`g` opens a self-contained, offline HTML snapshot of the current store in the default browser. The graph includes **all** stored nodes (including abandoned and folded nodes) and all known parent edges, with a detail panel. Drag the background to pan, scroll to zoom, and drag cards to rearrange the visual layout. Search jumps to a node; **Fit** frames all nodes; **Reset layout** discards manual positioning. Refresh in the TUI and press `g` again for an updated snapshot. The graph neither edits edges nor stores node positions. The Viewer writes only a temporary HTML file **outside the project**, removed when it exits; no server, network access, or export artifact is required.
 
 ## 5. Node detail
 
@@ -113,6 +121,7 @@ Render for the selected node:
 
 - Id, title, status (status-colored), derived kind (§6), seed + `seed_semantics`, **Data Identity** (the **Dataset Version** id, or the `identity undeclared` marker — §8), and the **Primary Metric** declaration (`name` + `direction`) with its value.
 - **Hypothesis** (from the Frozen Config).
+- Show the recorded Decision reference and, for an `abandoned` node, its `abandoned_reason` when present.
 - **`derivation` prose** — mandatory when `parents` is non-empty; on merge nodes it doubles as the merge-resolution record.
 - The **Frozen Config** in full.
 - The **parent–child config diff**, derived by comparing Frozen Config files, **omitting `hypothesis` and `parents`** (§6).
@@ -145,7 +154,7 @@ Priority rationale: **multi-parent wins over replication** — folding replicati
 
 ### Folding
 
-- **Default folding:** `abandoned` nodes fold by default; **replication chains fold by default, including seed families**. `f` toggles fold/unfold.
+- **Default folding:** `abandoned` nodes fold by default; **replication chains fold by default, including seed families**. Show the hidden count (and how many are abandoned) next to the `f` shortcut. `f` toggles fold/unfold.
 - **Multi-parent nodes are NEVER folded away.**
 - Folding groups seed-only variants regardless of `seed_semantics` — **independence is not a folding rule**. Only `seed_semantics: init` yields **independent replicates** for the evidence floor and display suppression (§7; `contract.md`).
 - The family head row carries a **fold summary** of the folded family (replicate count + primary-value range; prototype fidelity also annotates the independent count and warns when the family mixes non-`init` axes).

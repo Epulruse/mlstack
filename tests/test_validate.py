@@ -279,7 +279,7 @@ class CleanStoreTests(_StoreTest):
         findings = validate.scan(self.root / "does-not-exist")
         self.assertIn("record-read", blocking_rules(findings))
 
-    def test_scan_is_read_only_and_cleans_worktrees(self):
+    def test_scan_batches_anchors_and_checks_patches_without_writing_repo(self):
         self.store.baseline()
         run_py = self.root / "src" / "run.py"
         run_py.write_text("print('dirty fix')\n", encoding="utf-8")
@@ -289,13 +289,32 @@ class CleanStoreTests(_StoreTest):
         ).stdout
         _git(self.root, "checkout", "--", "src/run.py")
         self.store.node("n004-dirty", dirty=True, patch=patch)
+        second_sha = _git(self.root, "rev-parse", "HEAD").stdout.strip()
+        _git(self.root, "commit", "--allow-empty", "-m", "another anchor")
+        self.store.node("n005-dirty", seed=5, sha=second_sha, dirty=True, patch=patch)
+        self.store.node("n006-clean", seed=6, sha=_git(self.root, "rev-parse", "HEAD").stdout.strip())
+        self.store.rewrite_decision("d001-init", lambda d: d.update(allowance=6))
+        _git(self.root, "config", "core.splitIndex", "true")
         before = self.store.snapshot()
-        findings = validate.scan(self.root)
+        git_dir = self.root / ".git"
+        git_before = {p: p.read_bytes() for p in git_dir.rglob("*") if p.is_file()}
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        temp = Path(tempdir.name)
+        # The scan must not assume a pristine global temp directory.
+        real_run = subprocess.run
+        with mock.patch.object(tempfile, "tempdir", str(temp)), \
+                mock.patch.object(validate.subprocess, "run", wraps=real_run) as proc:
+            findings = validate.scan(self.root)
         self.assertEqual(findings, [])
         self.assertEqual(self.store.snapshot(), before)
-        worktrees = _git(self.root, "worktree", "list", "--porcelain").stdout
-        self.assertEqual(worktrees.count("worktree "), 1)
-        self.assertEqual(list(Path(tempfile.gettempdir()).glob("validate-wt-*")), [])
+        self.assertEqual({p: p.read_bytes() for p in git_dir.rglob("*") if p.is_file()}, git_before)
+        self.assertEqual(list(temp.iterdir()), [])
+        commands = [call.args[0] for call in proc.call_args_list]
+        self.assertEqual(sum("cat-file" in args for args in commands), 1)
+        self.assertEqual(sum("read-tree" in args for args in commands), 1)
+        self.assertEqual(sum("apply" in args for args in commands), 2)
+        self.assertFalse(any("worktree" in args for args in commands))
 
     def test_main_uses_cwd_when_argv_none(self):
         self.store.baseline()

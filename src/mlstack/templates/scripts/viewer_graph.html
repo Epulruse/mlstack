@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="__LANG__">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Experiment Graph · mlstack</title>
+<style>
+:root { color-scheme: dark; font: 14px system-ui,sans-serif; background:#10141d; color:#e3eaf4; }
+* { box-sizing:border-box; }
+body { margin:0; height:100vh; height:100dvh; display:grid; grid-template-rows:auto minmax(0,1fr); }
+header { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 14px; background:#19202c; border-bottom:1px solid #333f53; }
+.brand { margin-right:auto; display:grid; gap:2px; white-space:nowrap; }
+small,#zoom-label { font-size:12px; color:#a6b3c8; }
+form { display:flex; gap:6px; align-items:center; }
+button,input { font:inherit; color:inherit; background:#222d3e; border:1px solid #445370; border-radius:6px; padding:7px 10px; }
+input { min-width:95px; width:clamp(110px,18vw,240px); }
+button { cursor:pointer; }
+button:hover { background:#314260; }
+:focus-visible { outline:2px solid #79c7ff; outline-offset:2px; }
+main { display:grid; grid-template-columns:minmax(0,1fr) clamp(250px,24vw,370px); min-height:0; }
+.viewport { position:relative; overflow:hidden; background:#111722; }
+#canvas { display:block; width:100%; height:100%; touch-action:none; cursor:grab; user-select:none; }
+#canvas.dragging, #canvas.dragging .card { cursor:grabbing; }
+.edge { fill:none; stroke:#627995; stroke-width:2; marker-end:url(#arrow); }
+.edge.related { stroke:#76c7ff; stroke-width:3; marker-end:url(#arrow-active); }
+.card { cursor:grab; --accent:#a1adc2; }
+.card[data-status=done] { --accent:#70dbab; }
+.card[data-status=running] { --accent:#6bbdff; }
+.card[data-status=failed],.card[data-gate=true] { --accent:#ff8a83; }
+.card[data-status=pruned],.card[data-status=abandoned] { --accent:#9ba3b2; }
+.card[data-status=planned] { --accent:#f0cb7a; }
+.card rect.frame { fill:#1c2738; stroke:#4a5c77; stroke-width:1.5; }
+.card:hover rect.frame,.card:focus-visible rect.frame,.card.selected rect.frame { stroke:#79c7ff; stroke-width:2.5; fill:#23344d; }
+.card:focus-visible { outline:none; }
+.card .stripe { fill:var(--accent); pointer-events:none; }
+.card text { fill:#e3eaf4; pointer-events:none; }
+.card .status { fill:var(--accent); font-size:12px; }
+.card .metric { fill:#abbdd5; font-size:12px; }
+.card .name { font-weight:600; }
+.hint { position:absolute; bottom:10px; left:12px; pointer-events:none; background:#111722dd; padding:5px; border-radius:5px; }
+#feedback { position:absolute; top:10px; left:12px; color:#f0cb7a; background:#111722e8; padding:5px; border-radius:5px; }
+#feedback:empty { display:none; }
+aside { border-left:1px solid #333f53; padding:16px 18px; background:#19202c; overflow:auto; overflow-wrap:anywhere; }
+aside h1 { font-size:19px; margin:0 0 4px; }
+aside h2 { font-size:15px; margin:0 0 14px; font-weight:500; color:#bccde4; }
+aside p { margin:8px 0; }
+aside h3 { font-size:13px; margin:14px 0 4px; color:#9cc4f0; }
+aside .prose { white-space:pre-wrap; }
+aside .parent { display:block; margin:4px 0; }
+@media (max-width:700px) { main { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(0,28%); } aside { border-left:0; border-top:1px solid #333f53; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><strong data-label="label"></strong><small data-label="snapshot"></small></div>
+  <form id="search-form"><input id="search" type="search" autocomplete="off" list="nodes"><datalist id="nodes"></datalist></form>
+  <button type="button" id="zoom-out">−</button><output id="zoom-label"></output><button type="button" id="zoom-in">+</button>
+  <button type="button" id="fit" data-label="fit"></button><button type="button" id="reset" data-label="reset"></button>
+</header>
+<main>
+  <div class="viewport">
+    <svg id="canvas" tabindex="0" role="group">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#627995"/></marker>
+        <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="#76c7ff"/></marker>
+      </defs>
+      <g id="world"><g id="edges"></g><g id="cards"></g></g>
+    </svg>
+    <small class="hint" data-label="hint"></small><div id="feedback" role="status"></div>
+  </div>
+  <aside id="details" aria-live="polite"></aside>
+</main>
+<script id="snapshot" type="application/json">__SNAPSHOT__</script>
+<script>
+'use strict';
+const {nodes, selected: initial, labels} = JSON.parse(document.querySelector('#snapshot').textContent);
+const $ = id => document.getElementById(id);
+const svg = $('canvas'), world = $('world'), details = $('details');
+const edgesLayer = $('edges'), cards = $('cards');
+const byId = new Map(nodes.map(n => [n.id, n]));
+const svgNS = 'http://www.w3.org/2000/svg';
+const W = 226, H = 83, X = 302, Y = 114;
+const worldMinZoom = .01, worldMaxZoom = 3;
+let selected = null, view = {x:32, y:32, k:1}, drag = null;
+const edges = [], positions = new Map();
+const incident = new Map(nodes.map(n => [n.id, []]));
+const element = (tag, attrs, parent, text) => {
+  const el = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  if (text !== undefined) el.textContent = text;
+  parent.appendChild(el);
+  return el;
+};
+function info(tag, value) {
+  const el = document.createElement(tag);
+  el.textContent = value;
+  details.appendChild(el);
+  return el;
+}
+const truncate = (str, n) => {
+  const chars = Array.from(String(str));
+  let used = 0, out = '';
+  for (const ch of chars) {
+    used += ch.codePointAt(0) > 0x2e80 ? 2 : 1;
+    if (used > n) return out + '…';
+    out += ch;
+  }
+  return out;
+};
+for (const el of document.querySelectorAll('[data-label]')) el.textContent = labels[el.dataset.label];
+document.title = `${labels.label} · mlstack`;
+svg.setAttribute('aria-label', labels.label);
+$('search').setAttribute('aria-label', labels.search);
+$('search').placeholder = labels.search;
+$('zoom-in').setAttribute('aria-label', labels.zoom_in);
+$('zoom-out').setAttribute('aria-label', labels.zoom_out);
+const ranks = Map.groupBy ? Map.groupBy(nodes, n => n.depth) : nodes.reduce((map, n) => {
+  if (!map.has(n.depth)) map.set(n.depth, []);
+  map.get(n.depth).push(n);
+  return map;
+}, new Map());
+const stableOrder = (a, b) => a.id.localeCompare(b.id);
+function layout() {
+  positions.clear();
+  const center = n => {
+    const ys = n.parents.flatMap(id => positions.has(id) ? [positions.get(id).y] : []);
+    return ys.length ? ys.reduce((a,b) => a+b, 0) / ys.length : 0;
+  };
+  for (const [depth, rank] of [...ranks].sort(([a],[b]) => a-b)) {
+    rank.sort((a,b) => center(a) - center(b) || stableOrder(a,b));
+    rank.forEach((n,i) => positions.set(n.id, {x: depth * X, y: (i - (rank.length-1)/2) * Y}));
+  }
+}
+layout();
+for (const n of nodes) {
+  for (const parent of n.parents) {
+    if (!byId.has(parent)) continue;
+    const e = {parent, child:n.id, el:element('path', {class:'edge'}, edgesLayer)};
+    edges.push(e);
+    incident.get(parent).push(e);
+    incident.get(n.id).push(e);
+  }
+  const card = element('g', {class:'card', id:`node-${n.id}`, tabindex:0, role:'button',
+    'aria-label':`${n.id} · ${n.title} · ${n.status}`, 'aria-pressed':'false',
+    'data-node':n.id, 'data-status':n.status, 'data-gate':String(n.gate_breached)}, cards);
+  element('title', {}, card, `${n.id}\n${n.title}\n${n.status}`);
+  element('rect', {class:'frame', width:W,height:H,rx:8}, card);
+  element('rect', {class:'stripe', x:1,y:8,width:4,height:H-16,rx:2}, card);
+  const id = n.id.split('-')[0];
+  element('text', {class:'status',x:13,y:20}, card, truncate(`${id} · ${n.status}${n.gate_breached ? ' · ⚠' : ''}`, 31));
+  element('text', {class:'name', x:13,y:43}, card, truncate(n.title, 25));
+  element('text', {class:'metric',x:13,y:65}, card, truncate(n.metric ? `${n.metric}: ${n.value}` : n.kind, 33));
+  n.card = card;
+  const opt = document.createElement('option');
+  opt.value = n.id; opt.label = n.title; $('nodes').appendChild(opt);
+}
+function drawEdge(e) {
+  const p = positions.get(e.parent), c = positions.get(e.child);
+  const x0 = p.x+W, x1 = c.x-4, y0 = p.y+H/2, y1 = c.y+H/2;
+  const bend = Math.max(30, (x1-x0) * .48);
+  e.el.setAttribute('d', `M${x0} ${y0} C${x0+bend} ${y0},${x1-bend} ${y1},${x1} ${y1}`);
+}
+function drawNode(n) {
+  const {x,y} = positions.get(n.id);
+  n.card.setAttribute('transform', `translate(${x} ${y})`);
+}
+function drawAll() { nodes.forEach(drawNode); edges.forEach(drawEdge); }
+function drawView() {
+  world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.k})`);
+  $('zoom-label').value = `${Math.round(view.k * 100)}%`;
+}
+function fit() {
+  if (!nodes.length) return;
+  let left=Infinity, top=Infinity, right=-Infinity, bottom=-Infinity;
+  for (const {x,y} of positions.values()) {
+    left=Math.min(left,x); top=Math.min(top,y); right=Math.max(right,x+W); bottom=Math.max(bottom,y+H);
+  }
+  const width=svg.clientWidth, height=svg.clientHeight;
+  const k=Math.max(worldMinZoom, Math.min(1.25, (width-56)/(right-left), (height-56)/(bottom-top)));
+  view={k,x:(width-(left+right)*k)/2,y:(height-(top+bottom)*k)/2};
+  drawView();
+}
+function select(id, center=false) {
+  const n=byId.get(id);
+  if (!n) return;
+  if (selected) {
+    byId.get(selected).card.classList.remove('selected');
+    byId.get(selected).card.setAttribute('aria-pressed','false');
+    incident.get(selected).forEach(e => e.el.classList.remove('related'));
+  }
+  selected=id;
+  $('feedback').textContent='';
+  n.card.classList.add('selected'); n.card.setAttribute('aria-pressed','true');
+  incident.get(id).forEach(e => e.el.classList.add('related'));
+  if (center) {
+    const k=Math.max(.9,view.k), p=positions.get(id);
+    view={k,x:svg.clientWidth/2-(p.x+W/2)*k,y:svg.clientHeight/2-(p.y+H/2)*k};
+    drawView();
+  }
+  details.replaceChildren(); details.scrollTop=0;
+  info('h1',n.id); info('h2',n.title);
+  info('p',`${n.status} · ${labels.kind}: ${n.kind}${n.gate_breached ? ' · ⚠' : ''}`);
+  if (n.metric) info('p',`${labels.primary}: ${n.metric} = ${n.value} · ${n.direction}`);
+  if (n.identity) info('p',`${labels.dataset}: ${n.identity}`);
+  if (n.decision) info('p',`${labels.decision}: ${n.decision}`);
+  if (n.parents.length) {
+    info('h3',labels.parents);
+    for (const id of n.parents) {
+      if (!byId.has(id)) { info('p',id); continue; }
+      const btn=info('button',id); btn.className='parent'; btn.onclick=()=>select(id,true);
+    }
+  }
+  for (const [key,val] of [['abandoned_reason', n.reason], ['hypothesis',n.hypothesis], ['analysis',n.analysis]]) {
+    if (val) { info('h3',labels[key]); info('p',val).className='prose'; }
+  }
+}
+function zoom(factor,x=svg.clientWidth/2,y=svg.clientHeight/2) {
+  const k=Math.max(worldMinZoom,Math.min(worldMaxZoom,view.k*factor));
+  view={k,x:x-(x-view.x)*k/view.k,y:y-(y-view.y)*k/view.k}; drawView();
+}
+svg.addEventListener('wheel',evt=>{
+  evt.preventDefault(); const r=svg.getBoundingClientRect();
+  const delta=evt.deltaY*(evt.deltaMode===1 ? 16 : evt.deltaMode===2 ? svg.clientHeight : 1);
+  zoom(Math.exp(-Math.max(-300,Math.min(300,delta))*.002),evt.clientX-r.left,evt.clientY-r.top);
+},{passive:false});
+svg.addEventListener('pointerdown',evt=>{
+  if (drag || (evt.button!==0 && evt.button!==1)) return;
+  const id=evt.button===0 && evt.target.closest('[data-node]')?.dataset.node;
+  if (id) { select(id); byId.get(id).card.focus(); } else { svg.focus(); }
+  drag={pointer:evt.pointerId,id,x:evt.clientX,y:evt.clientY};
+  svg.setPointerCapture(evt.pointerId);
+  svg.classList.add('dragging'); evt.preventDefault();
+});
+svg.addEventListener('pointermove',evt=>{
+  if (!drag || evt.pointerId!==drag.pointer) return;
+  const dx=evt.clientX-drag.x,dy=evt.clientY-drag.y;
+  drag.x=evt.clientX; drag.y=evt.clientY;
+  if (drag.id) {
+    const p=positions.get(drag.id); p.x+=dx/view.k; p.y+=dy/view.k;
+    drawNode(byId.get(drag.id)); incident.get(drag.id).forEach(drawEdge);
+  } else { view.x+=dx; view.y+=dy; drawView(); }
+});
+for (const name of ['pointerup','pointercancel','lostpointercapture']) svg.addEventListener(name,evt=>{
+  if (drag?.pointer===evt.pointerId) { drag=null; svg.classList.remove('dragging'); }
+});
+svg.addEventListener('keydown',evt=>{
+  const id=evt.target.closest('[data-node]')?.dataset.node;
+  if (id && ['Enter',' '].includes(evt.key)) select(id);
+  else if (evt.key==='+' || evt.key==='=') zoom(1.25);
+  else if (evt.key==='-') zoom(.8);
+  else if (evt.key==='0') fit();
+  else if (evt.key==='ArrowLeft') { view.x+=48; drawView(); }
+  else if (evt.key==='ArrowRight') { view.x-=48; drawView(); }
+  else if (evt.key==='ArrowUp') { view.y+=48; drawView(); }
+  else if (evt.key==='ArrowDown') { view.y-=48; drawView(); }
+  else return;
+  evt.preventDefault();
+});
+$('zoom-in').onclick=()=>zoom(1.25); $('zoom-out').onclick=()=>zoom(.8);
+$('fit').onclick=fit; $('reset').onclick=()=>{layout();drawAll();fit();};
+$('search-form').onsubmit=evt=>{
+  evt.preventDefault(); const q=$('search').value.trim().toLowerCase();
+  if (!q) return;
+  const match=nodes.find(n=>n.id.toLowerCase()===q) ?? nodes.find(n=>n.id.toLowerCase().startsWith(q))
+    ?? nodes.find(n=>n.title.toLowerCase().includes(q) || n.id.toLowerCase().includes(q));
+  if (match) select(match.id,true); else $('feedback').textContent=labels.no_match;
+};
+drawAll(); drawView(); requestAnimationFrame(fit);
+if (nodes.length) select(byId.has(initial) ? initial : nodes[0].id);
+else info('p',labels.empty);
+</script>
+</body>
+</html>

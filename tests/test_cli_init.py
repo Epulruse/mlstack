@@ -21,7 +21,7 @@ from mlstack import cli, scaffold
 
 PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md",
                  "packaging.md")
-SCRIPT_FILES = ("validate.py", "viewer.py", "viewer_i18n.py")
+SCRIPT_FILES = ("validate.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 SEED_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md", "PROJECT.md")
 METHODOLOGY_FILES = ("SKILL.md", "PRIORS.md", "NULLS.md", "PROTOCOL.md")
 

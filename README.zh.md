@@ -61,7 +61,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
   .venv\Scripts\python.exe scripts\viewer.py
   ```
 
-  POSIX：`.venv/bin/python scripts/viewer.py`。语言默认 auto（系统区域 `zh*` → 中文，否则英文）；用 `--lang {en,zh}` 覆盖。分支决策发生在 agent 对话中，绝不在 Viewer 里。
+  POSIX：`.venv/bin/python scripts/viewer.py`。语言默认 auto（系统区域 `zh*` → 中文，否则英文）；用 `--lang {en,zh}` 覆盖。按 `g` 打开可拖动的浏览器谱系画布，按 `/` 查找节点，按 `v` 查看校验结果。分支决策发生在 agent 对话中，绝不在 Viewer 里。
 - **校验器：** 激活仓库环境后运行 `python scripts/validate.py`——每次 store 写入后都要跑。退出码 0 = 无阻断性发现（Findings）；退出码 1 = 阻断（先修复再继续）。
 
 ## 仓库布局

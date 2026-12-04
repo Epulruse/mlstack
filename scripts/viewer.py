@@ -25,22 +25,24 @@ import argparse
 import dataclasses
 import fnmatch
 import json
+import os
 import sys
 import time
+import webbrowser
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import yaml
 from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Header, Static, Tree
+from textual.widgets import DataTable, Footer, Header, Input, Static, Tree
 
 # Fixed interface of scripts/validate.py (§9.8: import the same validator module,
 # never shell out). Both scripts live in scripts/, so this import works when the
 # viewer is invoked as `python scripts/viewer.py` from repo root.
-from validate import scan, Finding, BLOCKING, ADVISORY
+from validate import scan, external_temp, FileSnapshot, Finding, BLOCKING, ADVISORY
+from viewer_graph import graph_html
 
 # UI localization (chrome only). make_t(lang) -> t(key, **kw); resolve_lang(None)
 # auto-detects the system locale. Store content / validator diagnostics / machine
@@ -56,6 +58,9 @@ _APP_BINDING_KEYS = {
     "refresh": "bind.refresh",
     "fold": "bind.fold",
     "comparisons": "bind.comparisons",
+    "graph": "bind.graph",
+    "find_node": "bind.find_node",
+    "findings": "bind.findings",
     "quit": "bind.quit",
 }
 
@@ -75,9 +80,7 @@ def _localize_bindings(node, tr, mapping: dict[str, str]) -> None:
         ]
 
 
-# §3/§9.8: CSafeLoader when available, falling back to SafeLoader; never the
-# full Loader. Both are safe loaders — the rule is about the injection surface.
-LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 
 STATUS_COLOR = {
     "planned": "bright_black",
@@ -218,6 +221,7 @@ class Node:
 @dataclass
 class Store:
     root: Path
+    files: FileSnapshot = field(default_factory=FileSnapshot)
     nodes: dict[str, Node] = field(default_factory=dict)
     comparisons: list[dict] = field(default_factory=list)
     datasets: dict[str, dict] = field(default_factory=dict)
@@ -324,55 +328,43 @@ class Store:
         return cur
 
 
-def _read_yaml(path: Path, errors: list, label: str, tr=None):
-    tr = tr or EN
-    if not path.exists():
-        errors.append((label, tr("error.missing_file", file=path.name)))
-        return None
-    try:
-        return yaml.load(path.read_text(encoding="utf-8"), Loader=LOADER)
-    except Exception as exc:  # parse failure: render what we can, show the error
-        errors.append((label, f"{path.name}: {exc}"))
-        return None
+def _read_yaml(files: FileSnapshot, path: Path, errors: list, label: str):
+    data, _, error = files.yaml(path)
+    if error:
+        errors.append((label, error))
+    elif not isinstance(data, dict):
+        errors.append((label, f"{path.name}: expected mapping"))
+    return data if isinstance(data, dict) else None
 
 
 def scan_store(root: Path, tr=None) -> Store:
-    """Launch scan (§9.8): experiments/*/node.yaml + config.yaml (parents and
-    hypothesis live only in config), comparisons/, datasets/ registry.
-    runs/ is NEVER touched here — logs/artifacts lazy-load on node detail."""
-    tr = tr or EN
+    """Read the topology and capture file bytes for validator reuse; never read runs/."""
     t0 = time.perf_counter()
     store = Store(root=root)
-    exp = root / "experiments"
-    if exp.is_dir():
-        for d in sorted(exp.iterdir()):
-            if not d.is_dir():
-                continue
-            cfg = _read_yaml(d / "config.yaml", store.errors, d.name, tr)
-            rec = _read_yaml(d / "node.yaml", store.errors, d.name, tr)
-            if cfg is None and rec is None:
-                continue
-            cfg = cfg if isinstance(cfg, dict) else {}
-            rec = rec if isinstance(rec, dict) else {}
-            nid = rec.get("id", d.name)
-            store.nodes[nid] = Node(
-                id=nid, title=rec.get("title", nid),
-                status=rec.get("status", "planned"),
-                config=cfg, record=rec, dir=d)
-    cmp_dir = root / "comparisons"
-    if cmp_dir.is_dir():
-        for p in sorted(cmp_dir.glob("*.yaml")):
-            c = _read_yaml(p, store.errors, p.stem, tr)
-            if isinstance(c, dict):
-                store.comparisons.append(c)
-    ds_dir = root / "datasets"
-    if ds_dir.is_dir():
-        for p in sorted(ds_dir.glob("*.yaml")):
-            r = _read_yaml(p, store.errors, p.stem, tr)
-            if isinstance(r, dict):
-                name, ver = r.get("name"), r.get("version")
-                rid = f"{name}-v{ver}" if name and ver is not None else p.stem
-                store.datasets[rid] = r
+    files = store.files
+    for d in files.paths(root / "experiments", "*", directories=True):
+        cfg = _read_yaml(files, d / "config.yaml", store.errors, d.name)
+        rec = _read_yaml(files, d / "node.yaml", store.errors, d.name)
+        if cfg is None and rec is None:
+            continue
+        cfg, rec = cfg or {}, rec or {}
+        nid = rec.get("id")
+        if not isinstance(nid, str) or not nid:
+            nid = d.name
+        title, status = rec.get("title"), rec.get("status")
+        store.nodes[nid] = Node(id=nid, title=title if isinstance(title, str) else nid,
+                                status=status if isinstance(status, str) else "planned",
+                                config=cfg, record=rec, dir=d)
+    for p in files.paths(root / "comparisons", "*.yaml"):
+        c = _read_yaml(files, p, store.errors, p.stem)
+        if c is not None:
+            store.comparisons.append(c)
+    for p in files.paths(root / "datasets", "*.yaml"):
+        r = _read_yaml(files, p, store.errors, p.stem)
+        if r is not None:
+            name, ver = r.get("name"), r.get("version")
+            rid = f"{name}-v{ver}" if name and ver is not None else p.stem
+            store.datasets[rid] = r
     store.scan_ms = (time.perf_counter() - t0) * 1000
 
     # Everything below is derived, never stored (§4.7).
@@ -459,11 +451,11 @@ def folded_view(store: Store, fold: bool, tr=None):
     return rows, skipped
 
 
-def run_validate(root: Path) -> tuple[list[Finding], str | None]:
+def run_validate(root: Path, files: FileSnapshot) -> tuple[list[Finding], str | None]:
     """§9.8: Findings at launch via the imported validator. A validator failure
     is surfaced, never fatal — the Viewer never refuses to render."""
     try:
-        findings = scan(root)
+        findings = scan(root, files=files)
         return list(findings or []), None
     except Exception as exc:
         return [], f"{type(exc).__name__}: {exc}"
@@ -472,7 +464,8 @@ def run_validate(root: Path) -> tuple[list[Finding], str | None]:
 # --- derived renderings ---------------------------------------------------------
 
 def banner_text(store: Store, findings: list[Finding], validator_error: str | None,
-                fold: bool, refresh_ms: float | None = None, tr=None) -> Text:
+                fold: bool, refresh_ms: float | None = None, tr=None, *,
+                checking=False, validation_ms: float | None = None) -> Text:
     tr = tr or EN
     t = Text()
     head = (tr("banner.refresh", ms=f"{refresh_ms:.0f}") if refresh_ms is not None
@@ -480,6 +473,10 @@ def banner_text(store: Store, findings: list[Finding], validator_error: str | No
     t.append(tr("banner.summary", head=head, nodes=len(store.nodes),
                 comparisons=len(store.comparisons),
                 fold=tr("fold_on") if fold else tr("fold_off")), style="bold")
+    if checking:
+        t.append(tr("banner.checking"), style="cyan bold")
+    elif validation_ms is not None:
+        t.append(tr("banner.checked", ms=f"{validation_ms:.0f}"), style="dim")
     if validator_error:
         t.append(tr("banner.validator_failed", error=validator_error), style="red bold")
     blocking = [f for f in findings if f.severity == BLOCKING]
@@ -501,7 +498,7 @@ def banner_text(store: Store, findings: list[Finding], validator_error: str | No
             t.append(tr("banner.more_findings", n=len(advisory) - 6), style="yellow")
     for f in other[:4]:
         t.append(f"  {f.record_id}: {f.rule} ({f.severity}) — {f.detail}\n", style="yellow")
-    if not findings and not validator_error:
+    if not findings and not validator_error and not checking:
         t.append(tr("banner.none"), style="dim")
     for label, err in store.errors[:4]:
         t.append(tr("banner.unreadable", label=label, error=err), style="red bold")
@@ -510,16 +507,22 @@ def banner_text(store: Store, findings: list[Finding], validator_error: str | No
     return t
 
 
-def topo_title(store: Store, fold: bool, tr=None) -> Text:
+def topo_title(store: Store, fold: bool, tr=None, *, skipped=(), filtered=0) -> Text:
     tr = tr or EN
     t = Text(tr("topo.header"), style="bold")
+    abandoned = sum(store.nodes[nid].status == "abandoned" for nid in skipped)
+    if skipped:
+        t.append(tr("topo.hidden", total=len(skipped), abandoned=abandoned), style="yellow")
+    if filtered:
+        t.append(tr("topo.focus_hidden", n=filtered), style="dim")
+    t.append(tr("topo.fold", fold=tr("fold_on") if fold else tr("fold_off")), style="dim")
     lp = store.longest_path()
+    t.append("\n")
     if lp:
-        t.append(tr("topo.longest", n=len(lp))
+        t.append(tr("topo.longest", n=len(lp)).lstrip(" ·")
                  + " → ".join(i.split("-")[0] for i in lp), style="cyan")
     else:
         t.append(tr("topo.no_nodes"), style="dim")
-    t.append(tr("topo.fold", fold=tr("fold_on") if fold else tr("fold_off")), style="dim")
     return t
 
 
@@ -546,6 +549,18 @@ def breadcrumb_text(store: Store, nid: str, tr=None) -> Text:
     return t
 
 
+def log_tail(path: Path, *, line_count=6, byte_limit=64 * 1024) -> list[str]:
+    with path.open("rb") as f:
+        end = f.seek(0, os.SEEK_END)
+        start = max(0, end - byte_limit)
+        f.seek(start)
+        chunk = f.read(byte_limit)
+    lines = chunk.decode("utf-8", errors="replace").splitlines()[-line_count:]
+    if start and len(chunk.splitlines()) <= line_count and lines:
+        lines[0] = "…" + lines[0]
+    return lines
+
+
 def detail_text(store: Store, n: Node, tr=None) -> Text:
     tr = tr or EN
     t = Text()
@@ -555,6 +570,10 @@ def detail_text(store: Store, n: Node, tr=None) -> Text:
     t.append(f"{n.status}", style=STATUS_COLOR.get(n.status, "white"))
     t.append(tr("detail.kind_seed", kind=store.kind.get(n.id, "?"),
                 seed=n.seed, sem=n.seed_semantics))
+    if isinstance(decision := n.record.get("decision"), str):
+        t.append(tr("detail.decision", id=decision), style="dim")
+    if n.status == "abandoned" and isinstance(reason := n.record.get("abandoned_reason"), str):
+        t.append(tr("detail.abandoned_reason") + reason.strip() + "\n", style="yellow")
     if n.identity is None:
         t.append(tr("detail.identity_undeclared"), style="yellow bold")
     else:
@@ -592,7 +611,7 @@ def detail_text(store: Store, n: Node, tr=None) -> Text:
 
     t.append(tr("detail.frozen_config_header"), style="bold underline")
     try:
-        t.append(n.dir.joinpath("config.yaml").read_text(encoding="utf-8"), style="dim")
+        t.append(store.files.read_bytes(n.dir / "config.yaml").decode("utf-8"), style="dim")
     except Exception:
         for k, v in _flat(n.config).items():
             t.append(f"  {k}: {v}\n", style="dim")
@@ -642,7 +661,7 @@ def detail_text(store: Store, n: Node, tr=None) -> Text:
     log = out / "run.log"
     if log.exists():
         try:
-            tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-6:]
+            tail = log_tail(log)
             for ln in tail:
                 t.append(f"  {ln}\n", style="dim")
         except Exception as exc:
@@ -652,7 +671,8 @@ def detail_text(store: Store, n: Node, tr=None) -> Text:
     err = out / "run.err.log"
     if err.exists():
         try:
-            body = err.read_text(encoding="utf-8", errors="replace").strip()
+            with err.open("rb") as f:
+                body = f.read(4096).decode("utf-8", errors="replace").strip()
             if body:
                 t.append(tr("detail.stderr") + body[:200] + "\n", style="red")
         except Exception:
@@ -890,6 +910,74 @@ class ComparisonScreen(Screen):
         self.query_one("#cmp-body", Static).update(t)
 
 
+class LookupScreen(Screen):
+    """Search the complete topology or inspect Findings without truncation."""
+
+    BINDINGS = [("escape", "app.pop_screen", "back"), ("ctrl+y", "copy_row", "copy")]
+
+    def __init__(self, title, rows, tr, *, checking=False):
+        super().__init__()
+        self.lookup_title, self.rows, self.tr = title, rows, tr
+        self.checking, self.matches = checking, []
+        _localize_bindings(self, tr, {"app.pop_screen": "bind.back", "copy_row": "bind.copy"})
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        yield Static(self.lookup_title, id="lookup-title")
+        yield Input(placeholder=self.tr("lookup.query"), id="lookup-query")
+        yield DataTable(cursor_type="row", id="lookup-table")
+        yield Static(id="lookup-detail")
+        yield Footer()
+
+    def on_mount(self):
+        table = self.query_one(DataTable)
+        table.add_columns(self.tr("lookup.record"), self.tr("lookup.summary"))
+        self._filter("")
+        self.query_one(Input).focus()
+
+    def update_rows(self, rows, *, checking):
+        self.rows, self.checking = rows, checking
+        self._filter(self.query_one(Input).value)
+
+    def _filter(self, query):
+        tokens = query.casefold().split()
+        self.matches = [row for row in self.rows
+                        if all(token in " ".join(row[:3]).casefold() for token in tokens)]
+        table = self.query_one(DataTable)
+        table.clear()
+        for key, summary, _, _ in self.matches:
+            table.add_row(Text(key), Text(summary))
+        self._set_detail(0)
+
+    def _set_detail(self, row):
+        text = (self.matches[row][2] if 0 <= row < len(self.matches) else
+                self.tr("banner.checking").strip() if self.checking else self.tr("lookup.empty"))
+        self.query_one("#lookup-detail", Static).update(Text(text))
+
+    def on_input_changed(self, event: Input.Changed):
+        self._filter(event.value)
+
+    def on_input_submitted(self):
+        self._jump(self.query_one(DataTable).cursor_row)
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected):
+        self._jump(event.cursor_row)
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted):
+        self._set_detail(event.cursor_row)
+
+    def _jump(self, row):
+        if 0 <= row < len(self.matches) and self.matches[row][3] is not None:
+            nid = self.matches[row][3]
+            self.dismiss(nid)
+
+    def action_copy_row(self):
+        row = self.query_one(DataTable).cursor_row
+        if 0 <= row < len(self.matches):
+            self.app.copy_to_clipboard(self.matches[row][2])
+            self.notify(self.tr("lookup.copied"))
+
+
 # --- the app: variant A split inspector -----------------------------------------
 
 class ViewerApp(App):
@@ -909,6 +997,9 @@ class ViewerApp(App):
     #cmp-table { height: auto; max-height: 16; }
     #cmp-scroll { height: 1fr; }
     #cmp-body { padding: 0 1; }
+    #lookup-title, #lookup-detail { height: auto; padding: 0 1; }
+    #lookup-detail { max-height: 6; overflow-y: auto; }
+    #lookup-table { height: 1fr; }
     """
 
     BINDINGS = [
@@ -916,6 +1007,9 @@ class ViewerApp(App):
         ("r", "refresh", "refresh"),
         ("f", "fold", "fold/unfold"),
         ("c", "comparisons", "comparisons"),
+        ("g", "graph", "graph"),
+        ("slash", "find_node", "find node"),
+        ("v", "findings", "findings"),
         ("q", "quit", "quit"),
     ]
 
@@ -928,7 +1022,14 @@ class ViewerApp(App):
         _localize_bindings(self, self.tr, _APP_BINDING_KEYS)
         self.root = root
         self.store = scan_store(root, self.tr)
-        self.findings, self.validator_error = run_validate(root)
+        self.findings: list[Finding] = []
+        self.validator_error = None
+        self.refresh_ms = self.validation_ms = None
+        self.checking = True
+        self._validation_running = False
+        self._generation = 0
+        self._findings_screen: LookupScreen | None = None
+        self._graph_temp = None
         self.fold = True
         self.focus = False
         self.selected: str | None = None
@@ -953,13 +1054,52 @@ class ViewerApp(App):
         self.title = self.tr("app.title")
         self.sub_title = str(self.root)
         self._render_all()
+        self._queue_validation()
 
-    def _render_all(self, refresh_ms: float | None = None) -> None:
-        self.query_one("#findings", Static).update(
-            banner_text(self.store, self.findings, self.validator_error,
-                        self.fold, refresh_ms, self.tr))
-        self.query_one("#topo-title", Static).update(
-            topo_title(self.store, self.fold, self.tr))
+    def on_unmount(self):
+        self._close_graph()
+
+    def _close_graph(self):
+        if self._graph_temp is not None:
+            self._graph_temp.cleanup()
+            self._graph_temp = None
+
+    def _render_banner(self):
+        self.screen_stack[0].query_one("#findings", Static).update(
+            banner_text(self.store, self.findings, self.validator_error, self.fold,
+                        self.refresh_ms, self.tr, checking=self.checking,
+                        validation_ms=self.validation_ms))
+
+    def _queue_validation(self):
+        if self._validation_running:
+            return  # Coalesce checks; the worker will pick up only the newest snapshot.
+        self._validation_running = True
+        generation, store = self._generation, self.store
+
+        def check():
+            start = time.perf_counter()
+            result = run_validate(store.root, store.files)
+            ms = (time.perf_counter() - start) * 1000
+            try:
+                self.call_from_thread(self._validation_finished, generation, result, ms)
+            except RuntimeError:
+                pass  # The app was closed while Git was running.
+
+        self.run_worker(check, thread=True, group="store-validation", exit_on_error=False)
+
+    def _validation_finished(self, generation, result, ms):
+        self._validation_running = False
+        if generation != self._generation:
+            self._queue_validation()
+            return
+        self.findings, self.validator_error = result
+        self.checking, self.validation_ms = False, ms
+        self._render_banner()
+        if self._findings_screen is not None and self._findings_screen.is_mounted:
+            self._findings_screen.update_rows(self._finding_rows(), checking=False)
+
+    def _render_all(self) -> None:
+        self._render_banner()
         self.longest = set(self.store.longest_path())
         self._build_tree()
         if self.selected not in self.by_id:
@@ -977,7 +1117,7 @@ class ViewerApp(App):
         tree.clear()
         tree.show_root = False
         tree.root.expand()
-        rows, _ = folded_view(self.store, self.fold, self.tr)
+        rows, skipped = folded_view(self.store, self.fold, self.tr)
         self.by_id = {n.id: (n, extra) for n, extra in rows}
         keep = set(self.by_id)
         if self.focus and self.selected and self.selected in self.store.nodes:
@@ -991,6 +1131,8 @@ class ViewerApp(App):
                         desc.add(ch)
                         stack.append(ch)
             keep &= anc | desc
+        self.query_one("#topo-title", Static).update(topo_title(
+            self.store, self.fold, self.tr, skipped=skipped, filtered=len(self.by_id) - len(keep)))
         added: dict[str, object] = {}
 
         def nearest_visible_ancestor(nid: str) -> str | None:
@@ -1005,10 +1147,10 @@ class ViewerApp(App):
                     continue
             return None
 
-        for nid in sorted(keep):
+        for nid in sorted(keep, key=lambda nid: (self.store.depths[nid], nid)):
             n, extra = self.by_id[nid]
             target = nearest_visible_ancestor(nid)
-            parent_node = added[target] if target else tree.root
+            parent_node = added.get(target, tree.root)
             label = Text()
             label.append("★ " if nid in self.longest else "  ", style="yellow")
             label.append("● ", style=STATUS_COLOR.get(n.status, "white"))
@@ -1071,9 +1213,57 @@ class ViewerApp(App):
     def action_refresh(self) -> None:
         t0 = time.perf_counter()
         self.store = scan_store(self.root, self.tr)
-        self.findings, self.validator_error = run_validate(self.root)
-        ms = (time.perf_counter() - t0) * 1000
-        self._render_all(refresh_ms=ms)
+        self.refresh_ms = (time.perf_counter() - t0) * 1000
+        self.findings, self.validator_error, self.validation_ms = [], None, None
+        self.checking = True
+        self._generation += 1
+        self._render_all()
+        self._queue_validation()
+
+    def _jump_to(self, nid: str | None) -> None:
+        if nid is None or nid not in self.store.nodes:
+            return
+        if nid not in self._tree_nodes:
+            if nid not in self.by_id:
+                self.fold = False
+            self.focus = False
+            self.selected = nid
+            self._render_all()
+        self.select_node(nid)
+
+    def action_find_node(self) -> None:
+        rows = [(n.id, f"{n.status} · {n.title}", n.id, n.id) for n in self.store.ordered()]
+        self.push_screen(LookupScreen(self.tr("lookup.nodes"), rows, self.tr), self._jump_to)
+
+    def _finding_rows(self):
+        rows = [(f.record_id, f"{f.severity} · {f.rule}",
+                 f"{f.record_id}: {f.rule} ({f.severity}) — {f.detail}",
+                 f.record_id if f.record_id in self.store.nodes else None) for f in self.findings]
+        if self.validator_error:
+            rows.append(("(store)", "validator", self.validator_error, None))
+        return rows
+
+    def action_findings(self) -> None:
+        screen = LookupScreen(self.tr("lookup.findings"), self._finding_rows(),
+                              self.tr, checking=self.checking)
+        self._findings_screen = screen
+
+        def closed(nid):
+            self._findings_screen = None
+            self._jump_to(nid)
+
+        self.push_screen(screen, closed)
+
+    def action_graph(self) -> None:
+        try:
+            if self._graph_temp is None:
+                self._graph_temp = external_temp(self.root, "mlstack-graph-")
+            path = Path(self._graph_temp.name).resolve() / "experiment-graph.html"
+            path.write_text(graph_html(self.store, self.selected, self.lang, self.tr, fmt), encoding="utf-8")
+            if not webbrowser.open(path.as_uri()):
+                self.notify(self.tr("graph.open_manually", path=path), severity="warning", timeout=12)
+        except (OSError, webbrowser.Error) as exc:
+            self.notify(self.tr("graph.error", error=exc), severity="error")
 
     def action_comparisons(self) -> None:
         self.push_screen(ComparisonScreen(self.store, self.selected, self.tr))
@@ -1087,7 +1277,11 @@ def main(argv: list[str] | None = None) -> int:
                     help="UI chrome language (default: auto from system locale; "
                          "zh if Chinese, else en)")
     args = ap.parse_args(argv)
-    ViewerApp(Path(args.root).resolve(), lang=args.lang).run()
+    app = ViewerApp(Path(args.root).resolve(), lang=args.lang)
+    try:
+        app.run()
+    finally:
+        app._close_graph()
     return 0
 
 

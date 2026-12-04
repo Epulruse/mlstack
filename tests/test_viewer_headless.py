@@ -21,11 +21,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import shutil
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -282,6 +284,99 @@ class FixtureViewerTests(_ViewerTestCase):
             await pilot.press("r")
             await pilot.pause()
             self.assertIn("REFRESHED-TITLE-XYZ", static_text(app, "#detail"))
+
+    async def test_find_hidden_node_and_show_recorded_reason(self):
+        nid = "n012-noise-augment"
+        node_path = self.root / "experiments" / nid / "node.yaml"
+        original = node_path.read_bytes()
+        self.addCleanup(node_path.write_bytes, original)
+        node_path.write_bytes(original + b"\nabandoned_reason: archived after the pilot\n")
+        self._snap = snapshot(self.root)
+        app = viewer.ViewerApp(self.root, lang="en")
+        async with app.run_test(size=SIZE) as pilot:
+            self.assertNotIn(nid, tree_ids(app))
+            self.assertIn("1 abandoned", static_text(app, "#topo-title"))
+            await pilot.press("slash", "n", "0", "1", "2", "enter")
+            await pilot.pause()
+            self.assertEqual(app.selected, nid)
+            self.assertIn(nid, tree_ids(app))
+            self.assertIn("archived after the pilot", static_text(app, "#detail"))
+
+    async def test_background_validation_uses_newest_snapshot_and_keeps_ui_interactive(self):
+        started, release = threading.Event(), threading.Event()
+        seen = []
+
+        def slow_validate(root, *, files):
+            data, _, _ = files.yaml(root / "experiments" / "n001-baseline-ridge" / "node.yaml")
+            title = data["title"]
+            seen.append(title)
+            if len(seen) == 1:
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("test did not release the validator")
+                old_after_edit, _, _ = files.yaml(root / "experiments" / "n001-baseline-ridge" / "node.yaml")
+                if old_after_edit["title"] != title:
+                    raise AssertionError("validator did not retain the Viewer snapshot")
+            return [Finding("n001-baseline-ridge", "synthetic", ADVISORY, title)]
+
+        node_file = self.root / "experiments" / "n001-baseline-ridge" / "node.yaml"
+        old_bytes = node_file.read_bytes()
+        old = old_bytes.decode("utf-8")
+        orig = self._snap
+        with mock.patch.object(viewer, "scan", side_effect=slow_validate):
+            app = viewer.ViewerApp(self.root, lang="en")
+            try:
+                async with app.run_test(size=SIZE) as pilot:
+                    self.assertTrue(await asyncio.to_thread(started.wait, 2))
+                    self.assertIn("Checking store", static_text(app, "#findings"))
+                    node_file.write_text(old.replace("Baseline: frozen features + ridge, family-isolated holdout", "INTERMEDIATE"), encoding="utf-8")
+                    await pilot.press("r")
+                    node_file.write_text(old.replace("Baseline: frozen features + ridge, family-isolated holdout", "NEWEST"), encoding="utf-8")
+                    await pilot.press("r")
+                    self.assertIn("NEWEST", static_text(app, "#detail"))
+                    await pilot.press("v")
+                    self.assertIsInstance(app.screen, viewer.LookupScreen)
+                    release.set()
+                    async with asyncio.timeout(4):
+                        while app.checking:
+                            await pilot.pause(0.05)
+                    self.assertEqual(len(seen), 2)
+                    self.assertEqual(seen[-1], "NEWEST")
+                    self.assertEqual([f.detail for f in app.findings], ["NEWEST"])
+                    self.assertIn("NEWEST", static_text(app, "#lookup-detail"))
+                    await pilot.press("ctrl+y")
+                    self.assertIn("NEWEST", app.clipboard)
+                    await pilot.press("enter")
+                    self.assertEqual(app.selected, "n001-baseline-ridge")
+            finally:
+                release.set()
+                node_file.write_bytes(old_bytes)
+                self._snap = snapshot(self.root)
+                self.assertEqual({key: x[0] for key, x in self._snap.items()},
+                                 {key: x[0] for key, x in orig.items()})
+
+    async def test_graph_uses_full_offline_snapshot_and_escapes_content(self):
+        app = viewer.ViewerApp(self.root, lang="zh")
+        node = app.store.nodes["n012-noise-augment"]
+        injected = "</script><script>alert(1)</script>"
+        node.title = injected
+        with mock.patch.object(viewer.webbrowser, "open", return_value=True) as browser:
+            async with app.run_test(size=SIZE) as pilot:
+                await pilot.press("g")
+                browser.assert_called_once()
+                file = Path(app._graph_temp.name) / "experiment-graph.html"
+                page = file.read_text(encoding="utf-8")
+                self.assertNotIn(injected, page)
+                payload = re.search(r'<script id="snapshot" type="application/json">(.*?)</script>', page)[1]
+                data = json.loads(payload)
+                self.assertEqual(len(data["nodes"]), len(app.store.nodes))
+                self.assertEqual(next(n for n in data["nodes"] if n["id"] == node.id)["title"], injected)
+                self.assertEqual(len(next(n for n in data["nodes"] if n["id"] == "n007-blend-context-lora")["parents"]), 2)
+                self.assertIn("default-src 'none'", page)
+        try:
+            self.assertFalse(file.exists())
+        finally:
+            app._close_graph()
 
     async def test_findings_rendered_conspicuously_never_refuses(self):
         findings = [

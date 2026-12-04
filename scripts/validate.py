@@ -10,14 +10,14 @@ Implements the full §10.7 checklist (blocking + advisory) and none of the
 excluded checks. Reads use safe_load semantics (CSafeLoader when available,
 else SafeLoader — never the full Loader) with duplicate-key detection.
 The validator never writes store records; ephemeral git mechanics (sha
-existence, detached temp worktree + ``git apply --check``) are cleaned up.
+existence, isolated temporary index + ``git apply --cached --check``) do not write the repo.
 """
 from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -97,20 +97,51 @@ class _StoreLoader(_BaseLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-def _load_yaml(path: Path):
-    """Return (data, duplicate_keys, error_string). Never raises."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
-        return None, [], f"cannot read {path.name}: {exc}"
-    loader = _StoreLoader(text)
-    try:
-        data = loader.get_single_data()
-    except (yaml.YAMLError, TypeError, ValueError, RecursionError) as exc:
-        return None, [], f"YAML parse error in {path.name}: {exc}"
-    finally:
-        loader.dispose()
-    return data, loader.duplicate_keys, None
+class FileSnapshot:
+    """One in-memory view of file bytes and listings, shared by a Viewer refresh and scan."""
+
+    def __init__(self):
+        self._bytes = {}
+        self._yaml = {}
+        self._paths = {}
+
+    def paths(self, directory: Path, pattern: str, *, directories=False):
+        key = (directory, pattern, directories)
+        if key not in self._paths:
+            self._paths[key] = tuple(sorted(
+                p for p in directory.glob(pattern) if not directories or p.is_dir()))
+        return self._paths[key]
+
+    def read_bytes(self, path: Path) -> bytes:
+        if path not in self._bytes:
+            try:
+                self._bytes[path] = path.read_bytes()
+            except OSError as exc:
+                self._bytes[path] = exc
+        value = self._bytes[path]
+        if isinstance(value, OSError):
+            raise value
+        return value
+
+    def yaml(self, path: Path):
+        if path not in self._yaml:
+            self._yaml[path] = self._parse(path)
+        return self._yaml[path]
+
+    def _parse(self, path):
+        """Return (data, duplicate_keys, error_string)."""
+        try:
+            text = self.read_bytes(path).decode("utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return None, [], f"cannot read {path.name}: {exc}"
+        loader = _StoreLoader(text)
+        try:
+            data = loader.get_single_data()
+        except (yaml.YAMLError, TypeError, ValueError, RecursionError) as exc:
+            return None, [], f"YAML parse error in {path.name}: {exc}"
+        finally:
+            loader.dispose()
+        return data, loader.duplicate_keys, None
 
 
 # --------------------------------------------------------------------------
@@ -255,71 +286,76 @@ def _evidence_ids(evidence) -> tuple[list[str], int]:
 
 
 # --------------------------------------------------------------------------
-# Ephemeral git mechanics (read-only against the store; temp dirs cleaned up)
+# Git checks (read-only against the repo and the store)
 # --------------------------------------------------------------------------
+def _anchor_sha(code_ref) -> str | None:
+    return _hexstr(code_ref.get("sha") if isinstance(code_ref, dict) else code_ref)
+
+
+def external_temp(root: Path, prefix: str):
+    parent = Path(tempfile.gettempdir()).resolve()
+    if parent.is_relative_to(root.resolve()):
+        raise OSError("configure a temporary directory outside the project")
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=parent)
+
+
 class _Git:
     def __init__(self, root: Path):
         self.root = root
-        self._sha_ok: dict[str, bool] = {}
-        self._worktrees: dict[str, Path | None] = {}
-        self._tmpdirs: list[Path] = []
+        self.anchors: dict[str, str] = {}
+        self.error: str | None = None
+        self._temp = None
+        self._indexes: set[str] = set()
 
-    def _run(self, args: list[str], cwd: Path):
-        return subprocess.run(
-            ["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=120
-        )
+    def _run(self, args, *, input=None, index=None):
+        env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
+        git = ["git"]
+        if index is not None:
+            env["GIT_INDEX_FILE"] = str(index)
+            git += ["-c", f"core.hooksPath={index.parent / 'no-hooks'}",
+                    "-c", "core.splitIndex=false", "-c", "core.fsmonitor=false",
+                    "-c", "core.sparseCheckout=false"]
+        return subprocess.run([*git, *args], cwd=self.root, env=env,
+                              input=input, capture_output=True, timeout=120)
 
-    def sha_exists(self, sha: str) -> bool:
-        if sha in self._sha_ok:
-            return self._sha_ok[sha]
-        ok = False
+    def load_anchors(self, shas):
+        ordered = sorted({s for s in shas if s is not None and _SHA_RE.fullmatch(s)})
+        if not ordered:
+            return
+        query = "".join(f"{sha}^{{commit}}\n" for sha in ordered).encode("ascii")
         try:
-            proc = self._run(["cat-file", "-e", f"{sha}^{{commit}}"], self.root)
-            ok = proc.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            ok = False
-        self._sha_ok[sha] = ok
-        return ok
-
-    def patch_applies(self, sha: str, patch_path: Path) -> tuple[bool, str]:
-        worktree = self._worktree(sha)
-        if worktree is None:
-            return False, "could not create detached worktree at anchor sha"
-        try:
-            proc = self._run(["apply", "--check", str(patch_path)], worktree)
+            proc = self._run(["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                             input=query)
+            lines = proc.stdout.decode("ascii", errors="replace").splitlines()
+            if proc.returncode or len(lines) != len(ordered):
+                self.error = proc.stderr.decode(errors="replace").strip() or "invalid Git batch response"
+                return
+            for sha, line in zip(ordered, lines):
+                oid, _, kind = line.partition(" ")
+                if kind == "commit" and _SHA_RE.fullmatch(oid):
+                    self.anchors[sha] = oid
         except (OSError, subprocess.SubprocessError) as exc:
-            return False, f"git apply failed to run: {exc}"
-        return proc.returncode == 0, (proc.stderr or "").strip()
+            self.error = str(exc)
 
-    def _worktree(self, sha: str) -> Path | None:
-        if sha in self._worktrees:
-            return self._worktrees[sha]
-        worktree = None
+    def patch_applies(self, sha: str, patch_bytes: bytes) -> tuple[bool, str]:
+        oid = self.anchors[sha]
         try:
-            tmp = Path(tempfile.mkdtemp(prefix="validate-wt-"))
-            self._tmpdirs.append(tmp)
-            target = tmp / "wt"
-            proc = self._run(["worktree", "add", "--detach", str(target), sha], self.root)
-            if proc.returncode == 0:
-                worktree = target
-        except (OSError, subprocess.SubprocessError):
-            worktree = None
-        self._worktrees[sha] = worktree
-        return worktree
+            if self._temp is None:
+                self._temp = external_temp(self.root, "mlstack-index-")
+            index = Path(self._temp.name).resolve() / oid
+            if oid not in self._indexes:
+                proc = self._run(["read-tree", oid], index=index)
+                if proc.returncode:
+                    return False, "could not read anchor tree: " + proc.stderr.decode(errors="replace").strip()
+                self._indexes.add(oid)
+            proc = self._run(["apply", "--cached", "--check", "-"], input=patch_bytes, index=index)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"Git patch check failed to run: {exc}"
+        return proc.returncode == 0, proc.stderr.decode(errors="replace").strip()
 
     def close(self):
-        for worktree in self._worktrees.values():
-            if worktree is not None:
-                try:
-                    self._run(["worktree", "remove", "--force", str(worktree)], self.root)
-                except (OSError, subprocess.SubprocessError):
-                    pass
-        for tmp in self._tmpdirs:
-            shutil.rmtree(tmp, ignore_errors=True)
-        try:
-            self._run(["worktree", "prune"], self.root)
-        except (OSError, subprocess.SubprocessError):
-            pass
+        if self._temp is not None:
+            self._temp.cleanup()
 
 
 # --------------------------------------------------------------------------
@@ -344,9 +380,10 @@ class _NodeRec:
 # --------------------------------------------------------------------------
 # The scan
 # --------------------------------------------------------------------------
-def scan(root: Path) -> list[Finding]:
+def scan(root: Path, *, files: FileSnapshot | None = None) -> list[Finding]:
     """Full-store read-only scan. root = repo root containing experiments/ etc."""
     root = Path(root)
+    files = files if files is not None else FileSnapshot()
     findings: list[Finding] = []
 
     def add(record_id: str, rule: str, severity: str, detail: str):
@@ -364,56 +401,52 @@ def scan(root: Path) -> list[Finding]:
 
     # ---- load experiment nodes -------------------------------------------
     exp_dir = root / "experiments"
-    if exp_dir.is_dir():
-        for sub in sorted(exp_dir.iterdir()):
-            if not sub.is_dir():
+    for sub in files.paths(exp_dir, "*", directories=True):
+        rec = _NodeRec(sub)
+        nodes[rec.dir_name] = rec
+        for fname, attr in (("node.yaml", "node"), ("config.yaml", "config")):
+            fpath = sub / fname
+            try:
+                files.read_bytes(fpath)
+            except FileNotFoundError:
+                add(rec.dir_name, "record-read", BLOCKING, f"missing {fname}")
                 continue
-            rec = _NodeRec(sub)
-            nodes[rec.dir_name] = rec
-            for fname, attr in (("node.yaml", "node"), ("config.yaml", "config")):
-                fpath = sub / fname
-                if not fpath.is_file():
-                    add(rec.dir_name, "record-read", BLOCKING, f"missing {fname}")
-                    continue
-                data, dups, err = _load_yaml(fpath)
-                if err is not None:
-                    add(rec.dir_name, "yaml-parse", BLOCKING, err)
-                    continue
-                for key, mark in dups:
-                    line = getattr(mark, "line", None)
-                    where = f" (line {line + 1})" if line is not None else ""
-                    add(rec.dir_name, "duplicate-keys", BLOCKING,
-                        f"duplicate key {key!r} in {fname}{where}; PyYAML keeps the last")
-                if not isinstance(data, dict):
-                    add(rec.dir_name, "required-fields", BLOCKING,
-                        f"{fname} must be a mapping")
-                    continue
-                setattr(rec, attr, data)
-                if attr == "node":
-                    rec.node_ok = True
-                else:
-                    rec.config_ok = True
-                    try:
-                        rec.config_bytes = fpath.read_bytes()
-                    except OSError:
-                        rec.config_bytes = b""
-            if rec.node_ok:
-                declared = rec.node.get("id")
-                if isinstance(declared, str) and declared:
-                    rec.id = declared
-                status = rec.node.get("status")
-                rec.status = status if isinstance(status, str) else None
-            nodes_by_id.setdefault(rec.id, rec)
+            except OSError:
+                pass  # the cached error is reported by the loader below
+            data, dups, err = files.yaml(fpath)
+            if err is not None:
+                add(rec.dir_name, "yaml-parse", BLOCKING, err)
+                continue
+            for key, mark in dups:
+                line = getattr(mark, "line", None)
+                where = f" (line {line + 1})" if line is not None else ""
+                add(rec.dir_name, "duplicate-keys", BLOCKING,
+                    f"duplicate key {key!r} in {fname}{where}; PyYAML keeps the last")
+            if not isinstance(data, dict):
+                add(rec.dir_name, "required-fields", BLOCKING,
+                    f"{fname} must be a mapping")
+                continue
+            setattr(rec, attr, data)
+            if attr == "node":
+                rec.node_ok = True
+            else:
+                rec.config_ok = True
+                rec.config_bytes = files.read_bytes(fpath)
+        if rec.node_ok:
+            declared = rec.node.get("id")
+            if isinstance(declared, str) and declared:
+                rec.id = declared
+            status = rec.node.get("status")
+            rec.status = status if isinstance(status, str) else None
+        nodes_by_id.setdefault(rec.id, rec)
 
     # ---- load comparisons / decisions / registry --------------------------
     for dirname, target in (("comparisons", comparisons), ("decisions", decisions),
                             ("datasets", registry)):
         directory = root / dirname
-        if not directory.is_dir():
-            continue
-        for fpath in sorted(directory.glob("*.yaml")):
+        for fpath in files.paths(directory, "*.yaml"):
             stem = fpath.stem
-            data, dups, err = _load_yaml(fpath)
+            data, dups, err = files.yaml(fpath)
             if err is not None:
                 add(stem, "yaml-parse", BLOCKING, err)
                 continue
@@ -433,11 +466,13 @@ def scan(root: Path) -> list[Finding]:
 
     git = _Git(root)
     try:
-        _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, add)
+        git.load_anchors(_anchor_sha(rec.node.get("code_ref")) for rec in nodes.values()
+                         if rec.status in _EXECUTED and rec.node_ok and rec.config_ok)
+        _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, files, add)
         _check_comparisons(nodes_by_id, kinds, comparisons, add)
         _check_decisions(nodes, nodes_by_id, comparisons, decisions, add)
         _check_registry(root, registry, add)
-        _check_collisions(nodes, git, add)
+        _check_collisions(nodes, files, add)
         _check_ledger(root, nodes_by_id, comparisons, decisions, add)
     finally:
         git.close()
@@ -447,7 +482,7 @@ def scan(root: Path) -> list[Finding]:
 # --------------------------------------------------------------------------
 # Node checks
 # --------------------------------------------------------------------------
-def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, add):
+def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, files, add):
     for rec in nodes.values():
         rid = rec.id
         node, cfg = rec.node, rec.config
@@ -587,7 +622,7 @@ def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, add)
 
         # -- execution checks: executed nodes only (done/failed/pruned) --
         if rec.status in _EXECUTED:
-            _check_execution(root, rec, git, add)
+            _check_execution(rec, git, files, add)
             if rec.status in {"done", "pruned"}:
                 has_primary = (
                     isinstance(metrics, dict)
@@ -663,7 +698,7 @@ def _debug_depth(rec, kinds, nodes_by_id, decisions, memo) -> int:
     return memo[rec.id]
 
 
-def _check_execution(root, rec: _NodeRec, git: _Git, add):
+def _check_execution(rec: _NodeRec, git: _Git, files: FileSnapshot, add):
     """Full execution checklist for done/failed/pruned nodes."""
     rid = rec.id
     node = rec.node
@@ -684,26 +719,28 @@ def _check_execution(root, rec: _NodeRec, git: _Git, add):
     if not _SHA_RE.fullmatch(sha):
         add(rid, "code-ref-sha", BLOCKING, f"code_ref.sha {sha!r} is not a hex commit sha")
         return
-    if not git.sha_exists(sha):
-        add(rid, "code-ref-sha", BLOCKING,
-            f"code_ref.sha {sha} does not exist in the repo (git cat-file -e {sha}^{{commit}})")
+    if sha not in git.anchors:
+        detail = (f"cannot verify code_ref.sha {sha}: {git.error}" if git.error else
+                  f"code_ref.sha {sha} does not exist in the repo as a commit")
+        add(rid, "code-ref-sha", BLOCKING, detail)
         return
 
     patch_path = rec.path / patch_name
-    patch_bytes = b""
-    if patch_path.is_file():
-        try:
-            patch_bytes = patch_path.read_bytes()
-        except OSError as exc:
-            add(rid, "patch-applies", BLOCKING, f"cannot read {patch_name}: {exc}")
-            return
-        applies, detail = git.patch_applies(sha, patch_path)
+    try:
+        patch_bytes = files.read_bytes(patch_path)
+    except FileNotFoundError:
+        patch_bytes = b""
+        if dirty:
+            add(rid, "patch-applies", BLOCKING,
+                f"code_ref.dirty is true but {patch_name} is missing; the patch is mandatory")
+    except OSError as exc:
+        add(rid, "patch-applies", BLOCKING, f"cannot read {patch_name}: {exc}")
+        return
+    else:
+        applies, detail = git.patch_applies(sha, patch_bytes)
         if not applies:
             add(rid, "patch-applies", BLOCKING,
-                f"{patch_name} does not apply cleanly at {sha}: {detail or 'git apply --check failed'}")
-    elif dirty:
-        add(rid, "patch-applies", BLOCKING,
-            f"code_ref.dirty is true but {patch_name} is missing; the patch is mandatory")
+                f"{patch_name} does not apply cleanly at {sha}: {detail or 'git apply --cached --check failed'}")
 
     # Canonical hashes (fixed): config_hash = sha256(config bytes);
     # fingerprint = sha256(config + NUL + anchor sha + NUL + patch bytes).
@@ -965,7 +1002,7 @@ def _check_registry(root, registry, add):
 # --------------------------------------------------------------------------
 # Cross-node advisory: fingerprint collisions
 # --------------------------------------------------------------------------
-def _check_collisions(nodes, git, add):
+def _check_collisions(nodes, files, add):
     groups: dict[str, list[_NodeRec]] = {}
     for rec in nodes.values():
         if rec.status not in _EXECUTED or not rec.node_ok or not rec.config_ok:
@@ -982,12 +1019,12 @@ def _check_collisions(nodes, git, add):
         if isinstance(code_ref, dict) and isinstance(code_ref.get("patch"), str) and code_ref["patch"]:
             patch_name = code_ref["patch"]
         patch_path = rec.path / patch_name
-        patch_bytes = b""
-        if patch_path.is_file():
-            try:
-                patch_bytes = patch_path.read_bytes()
-            except OSError:
-                continue
+        try:
+            patch_bytes = files.read_bytes(patch_path)
+        except FileNotFoundError:
+            patch_bytes = b""
+        except OSError:
+            continue
         fp = _fingerprint(rec.config_bytes, sha, patch_bytes)
         groups.setdefault(fp, []).append(rec)
     for fp, group in groups.items():

@@ -18,7 +18,7 @@ Outputs (generated — never hand-edit):
       bundle.
   (c) Root dogfood instance: protocols/ (including protocols/methodology/ — the
       project-local methodology references, same canonical templates as the
-      skills/experiment-methodology/ bundle), scripts/{validate,viewer,viewer_i18n}.py,
+      skills/experiment-methodology/ bundle), scripts/ (validator and Viewer bundle),
       AGENTS.md, CLAUDE.md, GLOSSARY.md (from templates/seed), and the two thin
       project skill copies (.agents/skills/... and .claude/skills/..., from
       templates/seed/SKILL.project.md).
@@ -60,7 +60,7 @@ ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 
 SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult",
               "experiment-methodology")
-ROOT_SCRIPTS = ("validate.py", "viewer.py", "viewer_i18n.py")
+ROOT_SCRIPTS = ("validate.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 SEED_ROOT_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
 PROJECT_SKILL_COPIES = (
     ".agents/skills/experiment-tree-workflow/SKILL.md",
