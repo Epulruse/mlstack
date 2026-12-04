@@ -282,6 +282,10 @@ node as `running` first. The helper executes exactly that node, not its continua
 leaves a local receipt instead of editing the store. The underlying manual contract remains
 supported, including cases not covered by the helper's stricter checks.
 
+For entrypoints that support the [standard zero-fit preflight](contract.md#standard-zero-fit-preflight),
+use `doctor --preflight <config.yaml>` during preparation and set `preflight: true` in the Frozen
+Config to require the same check before fitting. A setup failure is not an executed node.
+
 1. **Freeze the config** as the node enters `running` (identity + config + parents freeze).
 2. **Capture `code_ref`** = HEAD sha at execution start + dirty patch:
    - Dirty test: `git status --porcelain=v1 -z`.

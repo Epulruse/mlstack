@@ -97,6 +97,95 @@ class RunWorkflowTests(unittest.TestCase):
         report = self.call("doctor", "--smoke", "smoke.yaml")
         self.assertEqual(json.loads(report.stdout)["metrics"]["smoke.import"], 1)
 
+    def test_preflight_and_fit_share_nested_entrypoint_and_launch_environment(self):
+        self.approve()
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write("\npreflight: true\n")
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        shutil.copyfile(SCRIPT.parent / "run_receipts.py", scripts / "run_receipts.py")
+        self.entrypoint.write_text('''import argparse, json, os, sys
+from pathlib import Path
+from scripts.run_receipts import read_input_receipt
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--config', required=True)
+parser.add_argument('--out', required=True, type=Path)
+parser.add_argument('--preflight', action='store_true')
+args = parser.parse_args()
+assert callable(read_input_receipt)
+assert Path.cwd() == Path(__file__).resolve().parents[1]
+assert os.environ['PYTHONPATH'].split(os.pathsep)[0] == str(Path.cwd())
+assert os.environ['PYTHONDONTWRITEBYTECODE'] == '1'
+assert args.config == os.path.join('experiments', 'n001-synth-baseline', 'config.yaml')
+print(json.dumps([sys.executable, sys.argv[0], args.config, os.environ['PYTHONPATH']]))
+if args.preflight:
+    print('preflight completed')
+    (args.out / 'preflight.json').write_text('{"ok":true}')
+else:
+    (args.out / 'metrics.json').write_text('{"metrics":{"holdout.rmse":0.1}}')
+''', encoding="utf-8")
+        relative_config = self.config.relative_to(self.root).as_posix()
+        report = json.loads(self.call("doctor", "--preflight", relative_config, "--python", sys.executable).stdout)
+        self.assertTrue(report["ok"])
+        self.assertFalse(self.out.exists())
+        result = json.loads(self.call("run", NODE, "--python", sys.executable).stdout)
+        self.assertEqual(result["state"], "ready_to_seal")
+        self.assertEqual(result["preflight"]["run.log"].splitlines()[0],
+                         (self.out / "run.log").read_text(encoding="utf-8").splitlines()[0])
+
+    def test_preflight_missing_marker_cannot_pass(self):
+        self.entrypoint.write_text("print('legacy entrypoint ignores the command line')\n", encoding="utf-8")
+        (self.root / "probe.yaml").write_text(CONFIG, encoding="utf-8")
+        report = json.loads(self.call("doctor", "--preflight", "probe.yaml", expected=1).stdout)
+        self.assertFalse(report["ok"])
+        self.assertIn("preflight.json", report["failure"])
+        self.assertIn("ignores the command line", report["run.log"])
+
+    def test_run_preflight_timeout_is_not_a_training_attempt(self):
+        self.approve()
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write("\npreflight: true\n")
+        self.entrypoint.write_text("import time\ntime.sleep(10)\n", encoding="utf-8")
+        report = json.loads(self.call("run", NODE, "--preflight-timeout", "0.15", expected=2).stdout)
+        self.assertEqual(report["preflight"]["failure"], "timeout")
+        self.assertFalse(self.out.exists())
+
+    def test_run_rejects_non_boolean_preflight_setting(self):
+        self.approve()
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write('\npreflight: "true"\n')
+        report = self.call("run", NODE, expected=2)
+        self.assertIn("preflight-config", report.stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_failed_automatic_preflight_leaves_no_attempt_and_can_be_fixed(self):
+        self.approve()
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write("\npreflight: true\n")
+        self.entrypoint.write_text('''import sys
+from pathlib import Path
+if '--preflight' in sys.argv:
+    if not Path('dependency.ok').is_file():
+        sys.exit('missing fixture dependency')
+    out = Path(sys.argv[sys.argv.index('--out') + 1])
+    (out / 'preflight.json').write_text('{"ok":true}')
+else:
+    Path('trained').touch()
+    Path(sys.argv[-1], 'metrics.json').write_text('{"metrics":{"holdout.rmse":0.1}}')
+''', encoding="utf-8")
+        before = self.node_path.read_bytes()
+        report = json.loads(self.call("run", NODE, expected=2).stdout)
+        self.assertEqual(report["state"], "preflight_failed")
+        self.assertIn("missing fixture dependency", report["preflight"]["run.err.log"])
+        self.assertFalse(self.out.exists())
+        self.assertFalse((self.root / "trained").exists())
+        self.assertEqual(self.node_path.read_bytes(), before)
+        self.assertEqual(self.recovery()["decision"]["used"], 0)
+        (self.root / "dependency.ok").touch()
+        self.call("run", NODE)
+        self.assertTrue((self.root / "trained").exists())
+
     def test_terminal_receipt_recovers_with_node_still_running(self):
         self.approve(failing_gate=True)
         (self.root / "src" / "new_code.py").write_text("VALUE = 42\n", encoding="utf-8")
@@ -192,9 +281,9 @@ Path(sys.argv[-1], "metrics.json").write_text('{"metrics":{"gate.shape":2}}')
         self.assertIn("must be 0 or 1", recovery["failure"])
 
     def test_git_checkout_and_viewer_use_only_published_facts(self):
-        self.approve()
         shutil.copyfile(REPO_ROOT / "experiments/.gitattributes", self.root / "experiments/.gitattributes")
         git(self.root, "config", "core.autocrlf", "true")
+        self.approve()
         self.call("run", NODE)
         sealed = json.loads(self.call("seal", NODE, "--include-patch").stdout)
         self.write_node(decision=DECISION_ID, **sealed["record_patch"])
@@ -204,8 +293,9 @@ Path(sys.argv[-1], "metrics.json").write_text('{"metrics":{"gate.shape":2}}')
             checkout = Path(parent) / "checkout"
             git(self.root, "-c", "core.autocrlf=true", "clone", "--no-local", str(self.root), str(checkout))
             self.assertFalse((checkout / "runs").exists())
-            subprocess.run([sys.executable, "-B", str(REPO_ROOT / "scripts/validate.py")], cwd=checkout,
-                           check=True, capture_output=True, timeout=30)
+            validation = subprocess.run([sys.executable, "-B", str(REPO_ROOT / "scripts/validate.py")],
+                                        cwd=checkout, capture_output=True, text=True, encoding="utf-8", timeout=30)
+            self.assertEqual(validation.returncode, 0, validation.stdout + validation.stderr)
             report = subprocess.run([*self.command("resume", "--json")], cwd=checkout,
                                     check=True, capture_output=True, timeout=30)
             self.assertEqual(json.loads(report.stdout)["nodes"][0]["state"], "recorded")

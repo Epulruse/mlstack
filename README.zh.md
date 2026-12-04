@@ -55,7 +55,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 ## 日常使用
 
 - **驱动工作流：** 读 [`protocols/workflow.md`](protocols/workflow.md) 并照做。循环、角色（Roles）、分支决策点（Branch Decision Points）与运行配额（Run Allowances）都在那里；store/contract/viewer/packaging 细节按引用从同级文档取。
-- **试跑与恢复：** `mlstack doctor --smoke <config.yaml>` 在树外检查可信的运行契约；`mlstack run <node-id>` 执行获批节点，`mlstack seal <node-id>` 将持久回执封存在节点旁；`mlstack resume --json` 给出待关联的回执，不重跑、不改 YAML。也可用 `python scripts/run_workflow.py …`。见[本地运行工具](protocols/contract.md#optional-local-runner)。
+- **前检与恢复：** `mlstack doctor --preflight <config.yaml>` 检查环境但不拟合；启用前检后，`mlstack run <node-id>` 用同一启动器在训练前检查。`mlstack seal <node-id>` 封存回执，`mlstack resume --json` 给出待关联的回执。也可用 `python scripts/run_workflow.py …`。见[本地运行工具与烟测](protocols/contract.md#optional-local-runner)。
 - **查看器（Viewer）**（实验树的只读 TUI 透镜），在仓库根目录运行：
 
   ```

@@ -626,6 +626,8 @@ def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, file
         data = cfg.get("data")
         inputs = data.get("receipts", {}) if isinstance(data, dict) else {}
         artifacts = cfg.get("receipt_artifacts", [])
+        if "preflight" in cfg and type(cfg["preflight"]) is not bool:
+            add(rid, "preflight-config", BLOCKING, "preflight must be a boolean")
         try:
             if not isinstance(artifacts, list):
                 raise ReceiptError("receipt_artifacts must be a list")

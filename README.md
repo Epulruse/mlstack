@@ -55,7 +55,7 @@ Notes:
 ## Daily use
 
 - **Drive the workflow:** read [`protocols/workflow.md`](protocols/workflow.md) and follow it. The loop, Roles, Branch Decision Points, and Run Allowances are all there; pull store/contract/viewer/packaging detail from the sibling docs as referenced.
-- **Execute and recover:** `mlstack doctor --smoke <config.yaml>` tests a trusted contract outside the tree. `mlstack run <node-id>` captures an approved execution; `mlstack seal <node-id>` publishes its durable receipt next to the node. `mlstack resume --json` reports what to link without retrying or editing YAML. These also work as `python scripts/run_workflow.py …`. See the [optional runner](protocols/contract.md#optional-local-runner).
+- **Execute and recover:** `mlstack doctor --preflight <config.yaml>` checks setup without fitting; an opted-in `mlstack run <node-id>` uses the same launcher and checks before training. `mlstack seal <node-id>` publishes a durable receipt, and `mlstack resume --json` reports what to link. These also work as `python scripts/run_workflow.py …`. See the [runner and smoke mode](protocols/contract.md#optional-local-runner).
 - **Viewer** (read-only TUI lens onto the Experiment Tree), from the repo root:
 
   ```

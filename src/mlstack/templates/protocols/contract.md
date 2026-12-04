@@ -108,12 +108,13 @@ python src/run_ridge.py --config experiments/n012-ridge-l2/config.yaml --out run
 ### Optional local runner
 
 From the project root, use the equivalent installed `mlstack` subcommands or invoke the
-scaffolded helper with a Python that has PyYAML. This does not change the Execution Contract.
+scaffolded helper with a Python that has PyYAML. The base Execution Contract remains unchanged.
 
 | Command after `python scripts/run_workflow.py` | Behavior |
 |---|---|
+| `doctor --preflight <config.yaml> [--timeout 30]` | Run the standard zero-fit mode of a trusted entrypoint. Uses the same launcher, config and Python environment as `run`, without an initialized store or a Decision. |
 | `doctor --smoke <config.yaml> [--timeout 30]` | Smoke-test a trusted, cheap config without Git, a Decision, or an initialized store. Passes a temporary absolute `--out` outside the project; use entrypoints that accept it. The helper cleans the output; it is **not a sandbox** for the entrypoint and does not undo its side effects. The timeout covers the direct subprocess. |
-| `run <node-id> [--timeout SECONDS]` | Execute a node already marked `running` and explicitly included in the latest authorizing Decision's targets. Checks Findings, available allowance, and failed Gates on direct parents; it does not interpret preregistration prose. Uses the canonical, ignored `runs/<node-id>/` once. |
+| `run <node-id> [--timeout SECONDS] [--preflight-timeout SECONDS]` | Execute an authorized `running` node in its canonical, ignored `runs/<node-id>/` once. Checks Findings, Run Allowance and direct-parent Gates. If the Frozen Config declares `preflight: true`, check setup before the attempt. |
 | `seal <node-id> [--include-patch]` | Publish verified bytes to `experiments/<id>/receipt.json` and return a `receipt.sha256` reference for the agent to record. Rechecks the declared local artifact hashes. If dirty, review the local patch and pass `--include-patch` to publish it too. Does not edit YAML or commit. |
 | `resume [<node-id>] --json` | Inspect the Decision and run states: `running` (active runner), `ready_to_seal` (local terminal receipt), `ready_to_record` (sealed receipt awaiting YAML link), or `recorded`. `unknown` means missing, interrupted, or conflicting evidence. Old v1 local receipts may still suggest legacy fields. Never retries or writes. |
 
@@ -130,6 +131,24 @@ The helper's dirty snapshot includes non-ignored untracked files. **Review it be
 or committing it**, especially in a public repo. Do not edit code or Frozen Config while running.
 Sealed receipts are the sole source of execution facts for receipt-backed nodes; no viewer,
 validator, or downstream reader needs the ignored directory to retrieve those facts.
+
+### Standard zero-fit preflight
+
+Accept `--preflight` alongside `--config` and `--out` in the **same entrypoint**. Run shared setup
+checks (imports, config, input paths and receipt pins, and required device or runtime capability).
+In preflight mode, return before fitting or updating models or caches. On success, write
+`{"ok": true}` to `<out>/preflight.json` and exit 0. Do not write `metrics.json`. On failure,
+exit nonzero and explain the problem on stderr. Exit 0 alone is not a pass; a missing or invalid
+marker fails instead of silently treating an old entrypoint as compatible.
+
+Both modes use the same Python, repo-root working directory, environment and repo-relative
+`--config`; preflight adds only its mode flag and receives a temporary absolute `--out`, which
+the runner cleans up. It is not a sandbox; use trusted entrypoints. An opted-in `run` preflight
+defaults to a 30-second timeout for the direct subprocess. If it fails, the runner reports
+`preflight_failed` without creating a node's run directory or receipt, or spending a run. The
+node stays as authored (an existing `running` record still reserves its slot). After fixing
+setup, invoke `run` again; no fit was attempted. For legacy entrypoints, omit `preflight: true`
+and keep using the existing contract or `doctor --smoke` with a cheap config.
 
 ### Pinning an earlier execution
 
@@ -186,7 +205,7 @@ Example:
 
 ## 7. Reference template
 
-A complete, working entrypoint template — **stdlib + PyYAML only**. Replace only the marked experiment block; keep the contract surface. It parses `--config`/`--out`, loads YAML with `safe_load` semantics (`CSafeLoader` when available), creates the out dir, runs the experiment, atomically writes `metrics.json` on success and exits 0; on failure it exits non-zero and leaves diagnostics to the logs.
+A complete, working entrypoint template — **stdlib + PyYAML only**. Keep the contract surface and adapt the experiment and its setup checks. With `--preflight` it writes a success marker and skips fitting. Otherwise it runs the experiment and atomically writes `metrics.json` on success.
 
 ```python
 #!/usr/bin/env python
@@ -259,10 +278,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--preflight", action="store_true")
     args = ap.parse_args()
 
     config = load_config(args.config)
     os.makedirs(args.out, exist_ok=True)          # entrypoint creates the out dir
+    for path in config.get("data", {}).get("paths", []):
+        if not os.path.exists(path):
+            raise FileNotFoundError(f"missing input: {path}")
+    if args.preflight:
+        with open(os.path.join(args.out, "preflight.json"), "w", encoding="utf-8") as fh:
+            json.dump({"ok": True}, fh)
+        return 0
 
     # ===================== EXPERIMENT CODE (PLACEHOLDER) =====================
     # Replace this block with the real experiment. Consume `config` (seed, data

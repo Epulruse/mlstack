@@ -29,6 +29,7 @@ DECISION_ID = re.compile(r"d([0-9]+)-[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 EXECUTED = {"done", "failed", "pruned"}
 RECEIPT = "receipt.json"
 MAX_JSON = 8 * 1024 * 1024
+PREFLIGHT_TIMEOUT = 30
 
 
 class WorkflowError(Exception):
@@ -188,11 +189,13 @@ def contract_paths(root, config, files):
     return entrypoint
 
 
-def contract(root, python, entrypoint, config, out, timeout):
-    result = {"exit_code": None, "failure": None, "metrics": {}, "metrics_sha256": None}
+def launch_contract(root, python, entrypoint, config, out, timeout, *, preflight=False):
+    result = {"exit_code": None, "failure": None}
     output = out.relative_to(root) if out.is_relative_to(root) else out
     command = [python, str(entrypoint.relative_to(root)), "--config", str(config.relative_to(root)),
                "--out", str(output)]
+    if preflight:
+        command.append("--preflight")
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     python_path = os.environ.get("PYTHONPATH")
     env["PYTHONPATH"] = os.pathsep.join((str(root), python_path)) if python_path else str(root)
@@ -207,24 +210,46 @@ def contract(root, python, entrypoint, config, out, timeout):
         result["exit_code"] = proc.returncode
         if proc.returncode:
             result["failure"] = "nonzero_exit"
-        else:
-            try:
-                result["metrics"], result["metrics_sha256"] = metrics(out / "metrics.json")
-            except OSError as exc:
-                result["failure"] = f"unreadable metrics.json: {exc.strerror or type(exc).__name__}"
-            except (ValueError, RecursionError, WorkflowError) as exc:
-                result["failure"] = f"invalid metrics.json: {exc}"
     return result
 
 
-def doctor(root, args):
-    config = local_path(root, args.smoke)
-    entrypoint = contract_paths(root, config, FileSnapshot())
-    with external_temp(root, "mlstack-smoke-") as directory:
+def contract(root, python, entrypoint, config, out, timeout):
+    result = launch_contract(root, python, entrypoint, config, out, timeout)
+    result.update(metrics={}, metrics_sha256=None)
+    if result["failure"] is None:
+        try:
+            result["metrics"], result["metrics_sha256"] = metrics(out / "metrics.json")
+        except OSError as exc:
+            result["failure"] = f"unreadable metrics.json: {exc.strerror or type(exc).__name__}"
+        except (ValueError, RecursionError, WorkflowError) as exc:
+            result["failure"] = f"invalid metrics.json: {exc}"
+    return result
+
+
+def contract_preflight(root, python, entrypoint, config, out, timeout):
+    result = launch_contract(root, python, entrypoint, config, out, timeout, preflight=True)
+    if result["failure"] is None:
+        try:
+            if (out / "metrics.json").exists():
+                raise WorkflowError("preflight must not write training metrics.json")
+            marker, _ = read_json(out / "preflight.json", "preflight.json", maximum=4096)
+            if not isinstance(marker, dict) or set(marker) != {"ok"} or marker["ok"] is not True:
+                raise WorkflowError('preflight.json must contain {"ok": true}')
+        except OSError as exc:
+            result["failure"] = f"unreadable preflight.json: {exc.strerror or type(exc).__name__}"
+        except (ValueError, RecursionError, WorkflowError) as exc:
+            result["failure"] = f"invalid preflight result: {exc}"
+    return dict(result, ok=result["failure"] is None)
+
+
+def preview(root, python, entrypoint, config, timeout, *, preflight=False):
+    prefix = "mlstack-preflight-" if preflight else "mlstack-smoke-"
+    with external_temp(root, prefix) as directory:
         out = Path(directory).resolve() / "out"
         out.mkdir()
-        result = contract(root, interpreter(root, args.python), entrypoint, config, out, args.timeout)
-        if result["failure"] is not None:
+        execute = contract_preflight if preflight else contract
+        result = execute(root, python, entrypoint, config, out, timeout)
+        if preflight or result["failure"] is not None:
             for name in ("run.err.log", "run.log"):
                 path = out / name
                 if path.is_file():
@@ -233,7 +258,15 @@ def doctor(root, args):
                         detail = stream.read(2048).decode("utf-8", errors="replace").strip()
                     if detail:
                         result[name] = detail
-        print_json(result)
+    return result
+
+
+def doctor(root, args):
+    config = local_path(root, args.preflight if args.preflight is not None else args.smoke)
+    entrypoint = contract_paths(root, config, FileSnapshot())
+    result = preview(root, interpreter(root, args.python), entrypoint, config, args.timeout,
+                     preflight=args.preflight is not None)
+    print_json(result)
     return 1 if result["failure"] else 0
 
 
@@ -286,7 +319,7 @@ def run_allowance(root, decision_id, decision, nodes):
             "unreserved": granted - used - reserved}
 
 
-def preflight(root, node_id):
+def authorize_run(root, node_id):
     files = FileSnapshot()
     decision_id, decision = latest_decision(root, files)
     nodes = load_nodes(root, files)
@@ -312,7 +345,8 @@ def preflight(root, node_id):
         first = blocking[0]
         raise WorkflowError(f"store has blocking Findings; run validate.py ({first.record_id}: {first.rule})")
     config = local_path(root, f"experiments/{node_id}/config.yaml")
-    for parent in record(files, config).get("parents") or []:
+    settings = record(files, config)
+    for parent in settings.get("parents") or []:
         state = run_state(root, parent, nodes[parent])["state"]
         if state not in {"recorded", "no_receipt"}:
             raise WorkflowError(f"parent {parent} needs receipt reconciliation before running")
@@ -322,7 +356,7 @@ def preflight(root, node_id):
             if not isinstance(override, str) or not override.strip() or nodes[parent].get("decision") == decision_id:
                 raise WorkflowError(f"failed Gate on {parent}; return to a Branch Decision Point")
     return (decision_id, config, contract_paths(root, config, files), files.read_bytes(config),
-            record(files, config).get("receipt_artifacts", []))
+            settings.get("receipt_artifacts", []), settings.get("preflight", False))
 
 
 def artifact_checksums(out, names):
@@ -359,7 +393,14 @@ def run(root, args):
     with lock(local_path(root, lock_path)):
         if out.exists() or sealed.exists():
             raise WorkflowError("run output or sealed receipt already exists; use resume, never rerun this node")
-        decision, config, entrypoint, config_bytes, artifacts = preflight(root, node_id)
+        decision, config, entrypoint, config_bytes, artifacts, use_preflight = authorize_run(root, node_id)
+        python = interpreter(root, args.python)
+        checked = None
+        if use_preflight:
+            checked = preview(root, python, entrypoint, config, args.preflight_timeout, preflight=True)
+            if not checked["ok"]:
+                print_json({"id": node_id, "state": "preflight_failed", "preflight": checked})
+                return 2
         anchor, patch = snapshot(root)
         if config.read_bytes() != config_bytes:
             raise WorkflowError("Frozen Config changed during execution preflight")
@@ -372,7 +413,7 @@ def run(root, args):
                        "patch_sha256": digest(patch) if patch else None,
                        "fingerprint": _fingerprint(config_bytes, anchor, patch)}
             atomic_receipt(out / RECEIPT, receipt)
-            receipt.update(contract(root, interpreter(root, args.python), entrypoint, config, out, args.timeout))
+            receipt.update(contract(root, python, entrypoint, config, out, args.timeout))
             receipt["artifact_sha256"] = {}
             if receipt["failure"] is None:
                 try:
@@ -382,6 +423,8 @@ def run(root, args):
             receipt.update(state="finished", finished_at=now())
             atomic_receipt(out / RECEIPT, receipt)
     state = run_state(root, node_id, {"status": "running", "decision": decision})
+    if checked is not None:
+        state["preflight"] = checked
     print_json(state)
     if state["state"] != "ready_to_seal":
         return 2
@@ -559,12 +602,16 @@ def timeout_seconds(value):
 
 
 def add_commands(subparsers):
-    smoke = subparsers.add_parser("doctor", help="smoke-test a trusted contract outside the Experiment Tree")
-    smoke.add_argument("--smoke", metavar="CONFIG", required=True)
-    smoke.add_argument("--timeout", type=timeout_seconds, default=30)
+    smoke = subparsers.add_parser("doctor", help="preflight or smoke-test a trusted contract outside the Experiment Tree")
+    mode = smoke.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--preflight", metavar="CONFIG", help="check setup without fitting")
+    mode.add_argument("--smoke", metavar="CONFIG", help="run a cheap test config end to end")
+    smoke.add_argument("--timeout", type=timeout_seconds, default=PREFLIGHT_TIMEOUT)
     execute = subparsers.add_parser("run", help="execute an approved running node and record a local receipt")
     execute.add_argument("node")
     execute.add_argument("--timeout", type=timeout_seconds)
+    execute.add_argument("--preflight-timeout", type=timeout_seconds, default=PREFLIGHT_TIMEOUT,
+                         help="seconds for an opted-in preflight (default: 30)")
     for parser in (smoke, execute):
         parser.add_argument("--python", help="project interpreter (default: .venv, then current Python)")
     recovery = subparsers.add_parser("resume", help="inspect receipts; never execute or write records")
