@@ -30,6 +30,15 @@ EXECUTED = {"done", "failed", "pruned"}
 RECEIPT = "receipt.json"
 MAX_JSON = 8 * 1024 * 1024
 PREFLIGHT_TIMEOUT = 30
+CODE_SNAPSHOT_PATHS = (
+    ".",
+    *(f":(top,glob,exclude)experiments/n[0-9]*-*/{name}"
+      for name in ("node.yaml", "config.yaml", "receipt.json", "patch.diff")),
+    *(f":(top,glob,exclude){directory}/*.yaml"
+      for directory in ("comparisons", "decisions", "datasets")),
+    ":(top,literal,exclude)PROJECT.md",
+    ":(top,literal,exclude)conclusions.md",
+)
 
 
 class WorkflowError(Exception):
@@ -76,7 +85,8 @@ def interpreter(root, explicit):
 
 def git(root, *args, extra_env=None, required=True):
     unset = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_NAMESPACE",
-             "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX"}
+             "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX",
+             "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"}
     env = {key: value for key, value in os.environ.items() if key.upper() not in unset}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0")
     env.update(extra_env or {})
@@ -88,9 +98,10 @@ def git(root, *args, extra_env=None, required=True):
 
 
 def snapshot(root):
-    """Include non-ignored untracked files without changing the real index or objects."""
+    """Capture execution files, including untracked ones, without the store ledger."""
     anchor = git(root, "rev-parse", "--verify", "HEAD^{commit}").stdout.decode("ascii").strip()
-    if not git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all").stdout:
+    if not git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all",
+               "--", *CODE_SNAPSHOT_PATHS).stdout:
         return anchor, b""
     objects = git(root, "rev-parse", "--path-format=absolute", "--git-path", "objects")
     with external_temp(root, "mlstack-snapshot-") as directory:
@@ -102,9 +113,10 @@ def snapshot(root):
         options = ("-c", f"core.hooksPath={temporary / 'no-hooks'}", "-c", "core.splitIndex=false",
                    "-c", "core.fsmonitor=false", "-c", "core.sparseCheckout=false")
         git(root, *options, "read-tree", anchor, extra_env=env)
-        git(root, *options, "add", "--all", "--", ".", extra_env=env)
+        git(root, *options, "add", "--all", "--", *CODE_SNAPSHOT_PATHS, extra_env=env)
         patch = git(root, *options, "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv",
-                    "--no-color", "--src-prefix=a/", "--dst-prefix=b/", anchor, "--", extra_env=env)
+                    "--no-color", "--src-prefix=a/", "--dst-prefix=b/", anchor, "--",
+                    *CODE_SNAPSHOT_PATHS, extra_env=env)
     return anchor, patch.stdout
 
 

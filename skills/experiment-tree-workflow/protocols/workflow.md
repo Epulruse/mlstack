@@ -266,11 +266,14 @@ an executor never grants itself more budget. Then:
      need no resolution, and never count as `confirmed` evidence. Free prose (basis /
      direction reasoning) still belongs in the proposal prose and `override`, not in
      `evidence`.
-2. When authorized to commit, **git commit** the store state (Decision + new planned nodes + Comparisons + analysis).
+2. When authorized to commit, **git commit** the store state (Decision + new planned nodes +
+   Comparisons + analysis) with the shared execution code and tests for the batch.
    **The commit message references `dNNN`**, so `git log --grep dNNN` anchors Decision→commit.
 
-Commit **at Branch Decision Points, not per node**. No per-node tags. The human's choice lives
-**only in the Decision**; the Comparison stays the evidence record.
+Commit **at Branch Decision Points, not per node**. If the Decision is already committed before
+implementation is ready, make one authorized, focused code checkpoint referencing that Decision
+before the batch starts. No per-node tags. The human's choice lives **only in the Decision**;
+the Comparison stays the evidence record.
 
 ### 4. Execute (executor)
 
@@ -287,11 +290,11 @@ use `doctor --preflight <config.yaml>` during preparation and set `preflight: tr
 Config to require the same check before fitting. A setup failure is not an executed node.
 
 1. **Freeze the config** as the node enters `running` (identity + config + parents freeze).
-2. **Capture `code_ref`** = HEAD sha at execution start + dirty patch:
-   - Dirty test: `git status --porcelain=v1 -z`.
-   - A dirty tree is **allowed to run, but the patch is mandatory**. Capture with **`git add -N`
-     (intent-to-add) first**, then **`git diff HEAD --binary`** → `patch.diff` (present only
-     when dirty; must cover untracked files).
+2. **Capture `code_ref`** = HEAD sha at execution start + scoped patch if needed. Use the
+   [Code Snapshot scope](store.md#code-snapshot-anchor-head-sha--patch) for dirty detection and
+   capture. Include uncommitted execution files, even untracked ones; exclude the ledger and
+   old patches. The runner handles this in a temporary index. A nonempty scoped diff requires
+   `patch.diff`; node status changes and other ledger writes alone do not make a run dirty.
 3. **Run the contract subprocess** per [contract.md](contract.md):
 
    ```
@@ -308,8 +311,8 @@ Config to require the same check before fitting. A setup failure is not an execu
 **zero-training diagnostics to completion before spending training budget**, and follow
 `protocols/methodology/PROTOCOL.md` numerical hygiene.
 
-**Reproduction:** `git worktree add --detach <temp dir> <sha>` then `git apply patch.diff`.
-**Never in-place `git checkout`** under a running experiment.
+**Reproduction:** use a [detached worktree](store.md#safe-reproduction) with the recorded code,
+Frozen Config and pinned inputs. **Never in-place `git checkout`** under a running experiment.
 
 **Entrypoint evolution across nodes.** Prefer a **per-node entrypoint** so later code changes
 never disturb an earlier node's reproduction. A **shared entrypoint must keep

@@ -127,8 +127,10 @@ A failed Gate is still `done` on successful execution. Run the validator after r
 runner itself is killed before it records an outcome, a child may still be alive: inspect it
 and its artifacts; the helper will not infer success or retry from `metrics.json` alone.
 
-The helper's dirty snapshot includes non-ignored untracked files. **Review it before sealing
-or committing it**, especially in a public repo. Do not edit code or Frozen Config while running.
+The helper's [scoped snapshot](store.md#code-snapshot-anchor-head-sha--patch) includes
+non-ignored untracked execution files but excludes the ledger and earlier patches. **Review it
+before sealing or committing it**, especially in a public repo. Do not edit code or Frozen Config
+while running.
 Sealed receipts are the sole source of execution facts for receipt-backed nodes; no viewer,
 validator, or downstream reader needs the ignored directory to retrieve those facts.
 

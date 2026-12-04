@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from hashlib import sha256
 from pathlib import Path
 
 import yaml
@@ -47,6 +48,39 @@ class RunWorkflowTests(unittest.TestCase):
 
     def recovery(self):
         return json.loads(self.call("resume", NODE, "--json").stdout)
+
+    def test_snapshot_is_clean_with_uncommitted_ledger_and_frozen_config(self):
+        self.approve()
+        with self.config.open("a", encoding="utf-8") as config:
+            config.write("\n# Frozen after the batch code commit.\n")
+        (self.root / "PROJECT.md").write_text("# Project facts\n", encoding="utf-8")
+        (self.root / "conclusions.md").write_text("# Conclusions\n", encoding="utf-8")
+        self.call("run", NODE)
+        self.assertFalse((self.out / "patch.diff").exists())
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertIsNone(receipt["patch_sha256"])
+        self.assertEqual(receipt["config_sha256"], sha256(self.config.read_bytes()).hexdigest())
+        self.call("seal", NODE)
+
+    def test_snapshot_captures_code_and_inputs_without_nesting_prior_patches(self):
+        self.approve()
+        prior_patch = self.directory / "patch.diff"
+        prior_patch.write_bytes(b"historical patch bytes must not be carried into the code snapshot\n")
+        (self.directory / "helper.py").write_text("VALUE = 9\n", encoding="utf-8")
+        helper_dir = self.root / "src" / "helpers"
+        helper_dir.mkdir()
+        (helper_dir / "config.yaml").write_text("model: synthetic\n", encoding="utf-8")
+        (self.root / "data" / "extra.dat").write_bytes(b"fresh input\0data")
+        tracked = self.entrypoint.read_bytes()
+        self.entrypoint.write_bytes(tracked + b"\n# Source edit captured alongside new files.\n")
+        self.call("run", NODE)
+        patch = (self.out / "patch.diff").read_bytes()
+        for path in (f"experiments/{NODE}/helper.py", "src/helpers/config.yaml",
+                     "src/run_synth.py", "data/extra.dat"):
+            self.assertIn(path.encode(), patch)
+        self.assertNotIn(b"historical patch bytes", patch)
+        self.assertNotIn(f"experiments/{NODE}/node.yaml".encode(), patch)
+        git(self.root, "apply", "--check", "--reverse", str(self.out / "patch.diff"))
 
     def write_node(self, **fields):
         self.node_path.write_text(yaml.safe_dump({"id": NODE, "title": "Synthetic", "config_ref": "config.yaml",
@@ -285,7 +319,7 @@ Path(sys.argv[-1], "metrics.json").write_text('{"metrics":{"gate.shape":2}}')
         git(self.root, "config", "core.autocrlf", "true")
         self.approve()
         self.call("run", NODE)
-        sealed = json.loads(self.call("seal", NODE, "--include-patch").stdout)
+        sealed = json.loads(self.call("seal", NODE).stdout)
         self.write_node(decision=DECISION_ID, **sealed["record_patch"])
         git(self.root, "add", "--", "experiments")
         git(self.root, "commit", "-m", "Publish receipt in fixture")

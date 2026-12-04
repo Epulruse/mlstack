@@ -129,11 +129,13 @@ be removed without erasing the sealed result. Old inline records do not need mig
 ```yaml
 code_ref:
   sha: <HEAD sha at execution start>   # 40-char commit sha
-  dirty: true                          # false when the tree was clean
+  dirty: true                          # false when the execution scope was clean
   patch: patch.diff                    # present only when dirty
 ```
 
-The anchor is the HEAD sha at execution start; there are **no per-node tags**. A dirty working tree at execution is **allowed to run, but the patch must be captured** — the patch must cover the full dirty state, including untracked files. A **Code Snapshot** that omits uncommitted work is not a snapshot of what ran.
+The anchor is the HEAD sha at execution start; there are **no per-node tags**. Uncommitted
+execution files are allowed, but the patch must capture those changes, including non-ignored
+untracked files. Changes to the ledger alone do not make a snapshot dirty.
 
 ### Lifecycle & mutation
 
@@ -206,33 +208,57 @@ Support/roster is **not** a stored identity component — it is enforced entrypo
 
 ### Code Snapshot anchor: HEAD sha + patch
 
-`code_ref` = **HEAD sha at execution start + `patch.diff`**. Because commits happen only at Branch Decision Points, one anchor commit is shared by many nodes; the patch is what distinguishes each node's exact code state.
+`code_ref` = **HEAD sha at execution start + `patch.diff` if needed**. A batch checkpoint
+lets many nodes share one anchor. The patch captures deviations in execution files from that
+anchor, not changes to the Experiment Tree ledger.
 
-**Close the untracked blind spot.** `git stash create` has **no `-u`**, and `git diff HEAD --binary` covers **tracked files only** — a freshly written experiment script is invisible until it enters the index. Capture therefore requires **`git add -N` (intent-to-add) first**, then `git diff HEAD --binary`. The machine-readable dirty test is **`git status --porcelain=v1 -z`** (format guaranteed stable across git versions).
+**Snapshot scope.** Start with all tracked and non-ignored untracked files. Exclude the
+four reserved files inside each Experiment Node directory (`node.yaml`, `config.yaml`,
+`receipt.json`, `patch.diff`), top-level YAML records in `comparisons/`, `decisions/` and
+`datasets/`, and root `PROJECT.md` and `conclusions.md`. Keep code, non-ignored inputs and
+other files, including extra execution files next to a node. The Frozen Config and sealed
+receipts are stored and hash-checked separately. Do not consume mutable ledger text as an
+implicit execution input; pin any required input bytes or producer receipt in the Frozen Config.
 
 Capture procedure at execution start:
 
-1. Test dirty state: `git status --porcelain=v1 -z`.
-2. Record the anchor: HEAD sha (`git rev-parse HEAD`).
-3. If dirty: `git add -N` the untracked paths, then capture `git diff HEAD --binary` into `experiments/nNNN-slug/patch.diff`. Set `code_ref.dirty: true` and `code_ref.patch: patch.diff`.
-4. If clean: no `patch.diff`; set `code_ref.dirty: false`.
+1. Record the anchor: HEAD sha (`git rev-parse HEAD`).
+2. Use the same include/exclude paths for `git status --porcelain=v1 -z --untracked-files=all`,
+   collecting untracked files, and generating the binary diff against the anchor.
+   The runner uses a temporary index and object directory so the live Git index stays untouched.
+   For manual capture, remember that a plain `git diff HEAD --binary` cannot see untracked
+   sources: mark only in-scope untracked paths with `git add -N` before the scoped diff.
+3. Store a nonempty patch as `patch.diff` and set `code_ref.dirty: true`; otherwise omit
+   the patch and set `code_ref.dirty: false`. Keep legacy snapshots unchanged.
 
 **No per-node tags.** The anchor commit is "whatever HEAD was", shared by many nodes, and half the snapshot lives in the patch — tagging it `nNNN-slug` would falsely claim "this commit is this node's code". Tags are reserved for **human milestones, outside the protocol**.
 
 ### Commit cadence: at Branch Decision Points
 
-Commit **at Branch Decision Points** — human-meaningful checkpoints — **not per node**. This avoids both an ever-growing patch and noise commits made just to run.
+Commit **at Branch Decision Points**, not per node. When authorized, put shared execution code
+and its tests in the BDP commit before the first node starts. If the Decision is already
+committed and the code is not ready yet, use one focused code checkpoint before running the
+batch, with the same Decision ID in its message. Review and stage explicit paths; do not
+blindly stage caches, private files, or another worker's changes. A later intentional
+execution edit can still be captured in a dirty patch without another per-node commit.
 
 **The commit message at each Branch Decision Point references the Decision id (`dNNN`)**, so **`git log --grep dNNN`** anchors Decision→commit. The Decision record itself carries **no self-referential sha**. The commit-at-BDP step lives in [`workflow.md`](workflow.md).
 
 ### Safe reproduction
 
-Reproduce a node's code with:
+Reproduce in a detached checkout:
 
 ```
 git worktree add --detach <temp dir> <sha>
-git apply patch.diff
 ```
+
+In the new worktree, apply the recorded patch if `dirty: true`. Then supply the exact Frozen
+Config at the original relative path and check its recorded hash. Restore any declared inputs
+from their pinned sources. For a producer referenced through `data.receipts`, supply its node
+record, Frozen Config, sealed receipt and patch (if dirty) at their original relative paths,
+plus any consumed artifacts. Verify the pins rather than using whatever records were present
+at the code anchor. Use a fresh output path. This also works for legacy patches that already
+carry ledger files; verify or restore the authoritative input bytes after applying the patch.
 
 **Never in-place `git checkout`** — on a single trunk it moves the working tree and interrupts a running experiment.
 
