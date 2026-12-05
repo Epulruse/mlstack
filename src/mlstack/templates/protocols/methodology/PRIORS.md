@@ -1,7 +1,7 @@
 # PRIORS
 
-Reference for proposal and controls. Phase 0 finds the gap and fixes the dimensions;
-Phase 2 pairs controls.
+Use when [proposing a run](../workflow.md#2-propose-proposer) to find a gap, choose
+evaluation dimensions, and pair the intervention with a control.
 
 This file is generic. This project's effect-size history, chosen dimensions, unit hierarchy,
 and tested-prior records live in `PROJECT.md`; read it at session start. A prior being true
@@ -11,8 +11,9 @@ does not mean it is the bottleneck — a candidate should point at a **gap**.
 
 ## The seven structural axes
 
-For each axis, write one sentence stating a structural fact of this task, then turn it into
-a prior. Mark tested ones "tested" and untested ones "untested"; neither label equals a gap.
+For a new or changed setup, state a structural fact for each axis and turn it into a prior.
+Record two labels: **evidence** (`tested` / `untested`) and **pipeline fit**
+(`satisfied` / `partial` / `gap`). An untested prior is not by itself a gap.
 
 **Output geometry and regularity**
 Smooth? Bounded? Simplex? Periodic? Kinks? Non-negative counts? Discrete or ordinal?
@@ -104,7 +105,7 @@ surface typically includes another subgroup's centered error and calibration.
 ## Channels, strength, isolation-level cap, and matched controls
 
 Pair every injection with a control and declare the isolation level before the run starts
-(definitions in SKILL.md Phase 2). The table gives the **highest isolation level each
+(definitions in [Propose](../workflow.md#2-propose-proposer)). The table gives the **highest isolation level each
 channel can usually reach**, and the shape of its matched control.
 
 | Channel | What it changes | Strength | Isolation-level cap | Matched control |

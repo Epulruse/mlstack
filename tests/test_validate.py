@@ -289,11 +289,12 @@ class CleanStoreTests(_StoreTest):
         ).stdout
         _git(self.root, "checkout", "--", "src/run.py")
         self.store.node("n004-dirty", dirty=True, patch=patch)
-        second_sha = _git(self.root, "rev-parse", "HEAD").stdout.strip()
         _git(self.root, "commit", "--allow-empty", "-m", "another anchor")
+        second_sha = _git(self.root, "rev-parse", "HEAD").stdout.strip()
         self.store.node("n005-dirty", seed=5, sha=second_sha, dirty=True, patch=patch)
         self.store.node("n006-clean", seed=6, sha=_git(self.root, "rev-parse", "HEAD").stdout.strip())
-        self.store.rewrite_decision("d001-init", lambda d: d.update(allowance=6))
+        self.store.node("n007-duplicate-patch", seed=7, dirty=True, patch=patch)
+        self.store.rewrite_decision("d001-init", lambda d: d.update(allowance=7))
         _git(self.root, "config", "core.splitIndex", "true")
         before = self.store.snapshot()
         git_dir = self.root / ".git"
@@ -312,7 +313,7 @@ class CleanStoreTests(_StoreTest):
         self.assertEqual(list(temp.iterdir()), [])
         commands = [call.args[0] for call in proc.call_args_list]
         self.assertEqual(sum("cat-file" in args for args in commands), 1)
-        self.assertEqual(sum("read-tree" in args for args in commands), 1)
+        self.assertEqual(sum("read-tree" in args for args in commands), 2)
         self.assertEqual(sum("apply" in args for args in commands), 2)
         self.assertFalse(any("worktree" in args for args in commands))
 
@@ -554,8 +555,14 @@ class BlockingExecutionTests(_StoreTest):
 
     def test_bad_patch_does_not_apply(self):
         self.store.baseline()
-        self.store.node("n004-x", dirty=True, patch=b"this is not a valid patch\n")
-        self.assert_blocking("patch-applies")
+        patch = b"this is not a valid patch\n"
+        self.store.node("n004-x", dirty=True, patch=patch)
+        self.store.node("n005-y", seed=5, dirty=True, patch=patch)
+        with mock.patch.object(validate.subprocess, "run", wraps=subprocess.run) as proc:
+            findings = validate.scan(self.root)
+        self.assertEqual([f.record_id for f in findings if f.rule == "patch-applies"],
+                         ["n004-x", "n005-y"])
+        self.assertEqual(sum("apply" in call.args[0] for call in proc.call_args_list), 1)
 
     def test_dirty_without_patch_is_blocking(self):
         self.store.baseline()
@@ -641,6 +648,30 @@ class BlockingComparisonTests(_StoreTest):
         self.store.baseline()  # c001-cmp is confirmed with 2 init replicates
         self.assertEqual(validate.scan(self.root), [])
 
+
+    def test_confirmation_rejects_duplicate_sample_and_cannot_authorize_prune(self):
+        self.store.baseline()
+        base, rep = "n001-base", "n002-rep"
+        self.store.comparison("c001-cmp", nodes=[base, rep],
+                              sample={base: [base], rep: [rep, rep]}, claim="confirmed")
+        self.store.decision("d002-prune", action="prune", targets=[base], evidence=["c001-cmp"])
+        findings = validate.scan(self.root)
+        self.assert_blocking("sample-membership", findings)
+        self.assert_blocking("graded-evidence", findings)
+
+    def test_confirmation_requires_successful_readouts_and_distinct_init_seeds(self):
+        self.store.baseline()
+        rep = "n003-rep2"
+        for status, seed, metrics, rule in (
+            ("planned", 3, None, "confirmed-sample"),
+            ("failed", 3, None, "confirmed-sample"),
+            ("done", 3, {}, "confirmed-sample"),
+            ("done", 2, None, "confirmed-replicates"),
+            ("done", 1, None, "confirmed-replicates"),
+        ):
+            with self.subTest(status=status, seed=seed, metrics=metrics):
+                self.store.node(rep, parents=["n001-base"], status=status, seed=seed, metrics=metrics)
+                self.assert_blocking(rule)
 
 class BlockingDecisionTests(_StoreTest):
     def test_allowance_overage(self):

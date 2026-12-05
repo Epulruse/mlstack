@@ -2,7 +2,7 @@
 
 The **Execution Contract** is the thin, harness-neutral convention that makes an **Experiment Node** executable: a self-contained configuration in, a declared entrypoint invoked as an isolated subprocess, structured metrics and status out. This doc codifies the contract surface (§5), the metrics & comparison writing norms (§6), and the data-ref / identity semantics (§7). It is written as direct instructions: follow them when authoring a **Frozen Config**, adapting experiment code, and writing `analysis` / **Comparison** prose.
 
-- Vocabulary authority: [`GLOSSARY.md`](../GLOSSARY.md). Use its terms exactly.
+- Resolve domain terms in [`GLOSSARY.md`](../GLOSSARY.md). Use exact field names and IDs in records.
 - Sibling protocols: [`store.md`](store.md) (layout, record kinds, git anchor, validator, registry schema), [`workflow.md`](workflow.md) (loop, **Roles**, **Branch Decision Point**, gate continuation binding), [`viewer.md`](viewer.md) (rendering, markers, derived aggregates), [`packaging.md`](packaging.md) (command convention, repo environment).
 - The agent adapts experiment code to this contract. The contract mandates **no SDK, no imports, no language or framework lock-in, and no code structure**.
 
@@ -113,6 +113,7 @@ scaffolded helper with a Python that has PyYAML. The base Execution Contract rem
 | Command after `python scripts/run_workflow.py` | Behavior |
 |---|---|
 | `doctor --preflight <config.yaml> [--timeout 30]` | Run the standard zero-fit mode of a trusted entrypoint. Uses the same launcher, config and Python environment as `run`, without an initialized store or a Decision. |
+| `doctor --verify-data <config.yaml> [--all-data]` | Check the Dataset Version named by `data.dataset` without executing the entrypoint. Report verified and skipped paths. |
 | `doctor --smoke <config.yaml> [--timeout 30]` | Smoke-test a trusted, cheap config without Git, a Decision, or an initialized store. Passes a temporary absolute `--out` outside the project; use entrypoints that accept it. The helper cleans the output; it is **not a sandbox** for the entrypoint and does not undo its side effects. The timeout covers the direct subprocess. |
 | `run <node-id> [--timeout SECONDS] [--preflight-timeout SECONDS]` | Execute an authorized `running` node in its canonical, ignored `runs/<node-id>/` once. Checks Findings, Run Allowance and direct-parent Gates. Independent nodes under the same Decision may execute in parallel. If the Frozen Config declares `preflight: true`, check setup before the attempt. |
 | `seal <node-id> [--include-patch]` | Publish verified bytes to `experiments/<id>/receipt.json` and return a `receipt.sha256` reference for the agent to record. Rechecks the declared local artifact hashes. If dirty, review the local patch and pass `--include-patch` to publish it too. Does not edit YAML or commit. |
@@ -416,13 +417,18 @@ Write a **Comparison** `verdict` as:
 - Its `derivation` (mandatory when `parents` is non-empty, `store.md`) must say **which parent reading it builds on**.
 - Both are **prose; no structured `evidence` field** — copying values into the frozen config would create a second authority and validate transcription, not reasoning. The human can reject an unsupported hypothesis before compute is spent.
 
-### Methodology preregistration & attribution (project-local `protocols/methodology/`)
+### Preregistration and attribution
 
-With the project-local methodology references (`protocols/methodology/`, scaffolded by init from the `experiment-methodology` bundle), the hypothesis/derivation prose carries the **preregistration** per `protocols/methodology/PROTOCOL.md` — **Estimand**, **Isolation Level** + listed co-changes, dimensions + **Protection Surfaces**, and the **Comparison Form** per main readout — frozen before any result is seen; verdict prose follows its Phase 5 attribution format (dimension + comparison-form result + control increment + isolation level; protection surfaces reported). This is **prose discipline only: no new schema fields, and the validator checklist is unchanged**. Without the references, the norms in this section stand alone (substrate guarantee).
+Freeze the experiment design in the existing Frozen Config: use `hypothesis` and
+`derivation` for the design and its rationale, and `hyperparams` for execution settings.
+For follow-ups, the prose can cite an unchanged design by node ID; the execution config
+is still self-contained. Follow [Propose](workflow.md#2-propose-proposer) to freeze the design
+and [Analyze](workflow.md#6-analyze-analyst) to bound the verdict. No new schema fields.
 
 ### Evidence floor & Uncertainty Axes
 
 - The mandatory floor is **every sample value listed + mean + range(min–max)**.
+- The validator checks successful, distinct sample nodes with finite Primary Metric values and counts independent `init` seeds once per family. The analyst and human judge whether delta exceeds the replicate range. A labelled sampling interval supports a claim about the target population; it does not establish training reproducibility.
 - `claim: confirmed` requires **delta greater than the range across independent replicates**, with **≥2 independent replicates** in the Comparison's `sample`. Only `seed_semantics: init` counts as independent (§2) — `subset`/`split` yield variants, and `deterministic` re-runs are identical (range 0), never independent replicates. A deterministic head is therefore **directional-only by design**: its Comparisons stay `unconfirmed` and report direction; a clustered sampling-axis interval is a labelled diagnostic, never a confirmation route (§2). **No p-values.**
 - `std` and CIs are **permitted as optional, labelled diagnostics** (`*.sd`, `*.ci95_low/high`); they are not the floor statistic. The range test is a **floor, not a ceiling** — a labelled CI may be presented alongside it and the human judges.
 - A verdict citing an interval **must label its Uncertainty Axis** (test-item sampling / training initialization / subset selection) and **must not pass a sampling CI off as seed variance**. An interval speaks only for its own axis.
@@ -453,7 +459,7 @@ This protocol sits **above** the thin `data` field, never inside it; the contrac
 - **Data Identity** is the machine-comparable bundle of corpus/feature content hashes + rating-file hashes + split/holdout assignments + the evaluation-protocol declaration (panel/mask structure), named by a Dataset Version id. **File identity alone is insufficient**: same files + different split = incomparable (random-row vs family-isolated splits yield fake gains). Protocol difficulty is not identity-by-hashes.
 - **Run-artifact consumption:** a node consuming another run's artifacts pins them via its config `data` path + a `data.hashes` entry. The hash lives in a committed record and so **survives the `runs/` gitignore boundary**; there is **no artifact copying into the store**. Reproducing a consuming node requires the artifact to still exist locally (personal single-machine, best-effort).
 - **Mutation / staleness:** old nodes are never rewritten; they keep their original identity. Corrected ratings or a re-audited identity create a **new registry version that `supersedes` the old** — never a rewrite. Staleness is **derived, never stored**; a re-run on corrected data is a new node. Registry mechanics live in [`store.md`](store.md). Principle: **mark, don't rewrite; staleness derived, not stored.**
-- Hashes are computed **once at registration** (best-effort for large files) and are **not re-verified per run**; the validator never re-hashes (`store.md`).
+- Before fitting, `run` checks the referenced Dataset Version's ratings, split, holdout, and roster pins. `run --all-data` checks every component, including corpus and features. On missing or changed bytes, the run stops before writing a receipt or spending an attempt. `doctor --verify-data` offers the same check for manual execution. This is a point-in-time check, not an immutable data snapshot; keep inputs unchanged while a run is live. Store validation and Viewer refresh never re-hash data components.
 
 ## 12. Holdout / support norms (entrypoint-side `require()`)
 

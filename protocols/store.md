@@ -1,6 +1,6 @@
 # Store & Validation Protocol
 
-How the **Experiment Tree** and its **Code Snapshots** physically live, and how every write is checked. This is the store-and-validation protocol a driving agent follows at runtime. Vocabulary is the repo-root [`GLOSSARY.md`](../GLOSSARY.md) — use its terms exactly.
+How the **Experiment Tree** and its **Code Snapshots** are stored and checked. Resolve domain terms in [`GLOSSARY.md`](../GLOSSARY.md).
 
 Sibling protocols: [`workflow.md`](workflow.md) (the loop, **Roles**, **Branch Decision Point** placement, commit-at-BDP step, debug-cap stop trigger), [`contract.md`](contract.md) (the **Execution Contract**, **Frozen Config** field list, writing norms), [`viewer.md`](viewer.md) (the read-only **Viewer**, Findings rendering, conspicuous markers, display suppression), [`packaging.md`](packaging.md) (the `scripts/` command convention and the repo environment).
 
@@ -192,7 +192,7 @@ The validator's required-field set is `name` / `version` / `components` / `proto
 | `ratings`, `split`, `holdout`, `roster` (identity-bearing) | committed | blocking |
 | `corpus`, `features` (large) | gitignored, hash-pinned in the registry | advisory |
 
-**Hashes** are computed once at registration — mandatory for registry entries, best-effort for large files — and are **not re-verified per run**. The validator never re-hashes. Component-hash equality across versions is advisory: surfaced, not refused.
+**Hashes** pin the bytes registered under that Dataset Version. The runner checks identity-bearing components before fit; opt in to checking all components with `--all-data`. The store validator and Viewer do not re-hash components. Component-hash equality across versions is advisory.
 
 **Config reference:** the **Frozen Config**'s `data` subtree carries an **optional `dataset: <slug>-v<N>` ref** to a registry record. `paths` remain the thin references the entrypoint reads; `dataset` is store/comparability metadata, **not consumed by the contract**. A node without `dataset` has no declared **Data Identity** → excluded from the Comparable Set and ranking, shown with a conspicuous **"identity undeclared"** marker (advisory, never a write refusal). Identity lives in the Frozen Config; the node record does not copy it.
 
@@ -373,68 +373,29 @@ Checks stage by **whether the node has executed**:
 - **`uncertainty_axes` — WELL-FORMEDNESS ONLY, if present.** If present, it must be a **mapping with non-empty string labels** (blocking, required-fields family). **No key/glob-matching check**: a declared glob may legitimately match nothing when a small-support subgroup is omitted under null→omit, so a naive presence check would false-warn. The enforcement surface for undeclared spread keys stays the Viewer's conspicuous **"axis undeclared"** marker; no suffix heuristic. Axis-label truthfulness remains a writing norm, out of scope.
 - **Roster overlap check — DECLINED.** No canonical id-list form is defined in the domain-neutral substrate; the optional declared-train/test-overlap check is dropped. Mandating an id-list shape would drag domain structure into the validator. The entrypoint-side structural `require()` is the primary and stronger mechanism (it checks runtime support, not just declared files). The validator stays **zero-domain-knowledge**; holdout enforcement stays entrypoint-side.
 
-### 9.7 Assembled checklist
-
-Severities are fixed by the resolved source decision tickets (bracketed numbers refer to them — internal provenance, not shipped). **Do not contradict them, and do not invent checks beyond this list.**
+### 9.7 Validator checklist
 
 #### Blocking
 
-| Check | Source |
-|---|---|
-| Parent sequence < child sequence | [05] |
-| Parents exist (all stages); parents have executed (`done`/`failed`/`pruned`) when the child is `running` or executed — `planned`/`abandoned` children may carry pending edges to `planned` parents (§9.5) | [05] |
-| No dangling refs — parents, `decision`, `dataset`, `supersedes`, Comparison `sample` ids, Decision `targets`/`evidence` | [05/07/10/12] |
-| Executed-node `fingerprint` recomputes to the stored value (the machine-decidable fragment of config freezing; the freeze itself is a protocol norm backed by this check) | [05/06] |
-| Required fields — `derivation` when parents non-empty, `primary_metric` name+direction | [05] |
-| Metrics flat / numeric / NaN-free / **no null** | [04/07] |
-| **Duplicate YAML keys** (PyYAML silently accepts them, last wins) | [06] |
-| `code_ref` sha exists in repo | [06] |
-| `patch.diff` applies cleanly to that sha | [06] |
-| Node id ↔ directory name ↔ out dir name agree | [06] |
-| Primary may not name a diagnostic count or a `gate.*` key (counts and gate verdicts are Diagnostic Metrics by definition) | [07] |
-| `hyperparams.seed_semantics` present ∈ `init\|subset\|split\|deterministic` | [07] |
-| Comparison carries `sample`+`claim` and **no stored arithmetic** (mean/range/delta are derived by the Viewer; a stored number is a second authority that can drift from the node records) | [07] |
-| `sample` ids exist and belong to the compared node set | [07] |
-| `claim: confirmed` requires ≥2 independent replicates in `sample` (replication = execution-relevant subtree differs from the single parent only in `seed`, per 08's correction; `seed_semantics: init`) | [07/08] |
-| Executed node `decision` ref resolves (`planned`/`abandoned` nodes may lack it) | [10] |
-| Decision required fields (`action` ∈ extend/prune/merge/stop, `targets` exist, `allowance` positive int, `evidence` entries well-formed: Comparison id refs resolve; `{kind: human-instruction, text}` entries need the exact kind + non-empty text, no resolution — the inaugural-BDP pattern, schema in [`workflow.md`](workflow.md)) | [10] |
-| Graded-evidence consistency (prune/merge need `confirmed` OR explicit override) | [10/07] |
-| Allowance accounting (executed nodes referencing a Decision ≤ granted `allowance`; remaining allowance is derived, never stored) | [10] |
-| **Debug cap** — 4th consecutive debug node in a failure lineage with no intervening Decision (§9.6) | [13, Q3] |
-| **`uncertainty_axes` well-formedness** if present — mapping with non-empty string labels (§9.6) | [13, Q5] |
-| `dataset` ref resolves | [12] |
-| Registry `supersedes` resolves, registry id unique, registry required fields (name/version/components/protocol; component path+sha256+kind) | [12] |
-| Identity-bearing component path exists (ratings/split/holdout/roster) | [12] |
-
-Notes on the replication-dependent checks:
-
-- The **execution-relevant subtree** compared for replication is `entrypoint`, `seed`, `data`, `hyperparams`, `primary_metric`, `env` — **excluding `hypothesis` and `parents`**, which are required config fields and necessarily differ between a parent and its child (the uncorrected "config differs only in `seed`" test could never fire). Only `seed_semantics: init` yields independent replicates. `deterministic` marks analytic/deterministic heads whose re-runs are identical (range 0): a deterministic node's replication children **never count as independent replicates and cannot support `claim: confirmed`** (counting rule unchanged — only `init` counts).
-- Both checks consume the **derived node kind** (kind is derived, never stored): fixed priority chain `draft` (no parents) → `merge` (multiple parents) → `debug` (parent failed) → `replication` (single parent, execution-relevant config differs only in `seed`) → `improve`. **Do not validate against 05's original fingerprint-equality replication test** — it was amended by 07/08.
+- **Lineage:** parents exist and precede the child in sequence. When a child runs or is executed, its parents must have executed. Planned and abandoned children can have pending edges (§9.5).
+- **Records:** required fields and valid enums, unique YAML keys, and consistent node ID, directory and output path. References resolve to their records. Metrics are flat, numeric, finite and non-null. The Primary Metric is not a diagnostic count or Gate. Optional `uncertainty_axes` entries have non-empty labels.
+- **Execution:** the Code Snapshot anchor exists, its patch applies, and the config hash and fingerprint recompute. Published receipts must match their recorded checksums and their inputs.
+- **Comparisons:** `sample` and `claim` are required; stored arithmetic is not allowed. Every sampled node belongs to the comparison and is counted once. `confirmed` requires two populated sample groups, successful executions with finite Primary Metric values, and at least two independent `init` replicates. Count each seed once per replication family; a repeat of an ancestor's seed is not independent.
+- **Decisions:** validate targets, action, allowance and evidence references. An explicit human instruction can justify a Decision but is not confirmed evidence. `prune` or `merge` requires a valid `confirmed` Comparison or an explicit override. Executed nodes reference a Decision; the batch stays within its allowance. The fourth consecutive debug node on a failure lineage requires a new Decision.
+- **Data Identity:** the Dataset Version resolves. Registry IDs are unique, required fields are present, `supersedes` resolves, and identity-bearing paths (ratings, splits, holdouts, rosters) exist.
 
 #### Advisory
 
-| Check | Source |
-|---|---|
-| Fingerprint collision surfaced at Branch Decision Point, not refused | [05] |
-| Primary key missing in metrics → node stays `done`, unranked, `—` in tables | [07] |
-| `dataset` absence → "identity undeclared" marker, unranked (absence is not a violation, never a write refusal) | [12] |
-| Corpus/features component path missing (gitignored; large files legitimately absent) | [12] |
-| Component-hash equality across versions (surfaced, not refused; mirrors 05's fingerprint philosophy) | [12] |
-| Conclusion ledger (if present) id uniqueness/monotonic + evidence-ref resolution | [10] |
+- Fingerprint collisions, missing Primary Metric values, and undeclared Data Identity.
+- Missing local corpus or features and matching component hashes across Dataset Versions.
+- Duplicate, out-of-order, or unresolved Conclusion references in an optional ledger.
 
-#### Excluded — do not invent checks
+#### Checked elsewhere
 
-| Excluded check | Why / where it lives instead |
-|---|---|
-| Prose quality of `analysis`/`verdict`, hypothesis-cites-parent, axis-label truthfulness, protocol-label truthfulness | [07 writing norms, human-enforced at Branch Decision Point; 12] |
-| Gate-continuation binding | [10: protocol norm in `workflow.md`, not machine-decidable] |
-| Staleness | [12: derived from `supersedes`] |
-| Support/roster `require()` | [12: entrypoint-side] |
-| Component sha256 re-hashing | [12: registration-time act; the validator never re-hashes] |
-| `uncertainty_axes` key-matching | [09/Q5: false-warns under null→omit; Viewer marker is the surface] |
-| Train/test id overlap + canonical roster form | [13, Q6: declined] |
-| Display-suppression rule | [08/Q4: Viewer-only derived rendering] |
-| Tag drift | [06: per-node tags removed — nothing to drift] |
+- The analyst and human evaluate the verdict, comparison design, delta versus replicate range, and declared Uncertainty Axes at the Branch Decision Point. The Viewer derives numbers and its display annotations.
+- The workflow binds Gates to continuations; the entrypoint checks runtime support and roster overlap. `run` and `doctor --verify-data` check dataset bytes; the store validator and Viewer do not re-hash them.
+
+The replication kind depends on the execution-relevant config (`entrypoint`, `seed`, `data`, `hyperparams`, `primary_metric`, `env`), not the hypothesis or declared lineage. Resolve kinds in this order: draft (root), merge (multiple parents), debug (failed parent), replication (only the seed may differ), improve (other changes). Only `seed_semantics: init` can supply independent initialization evidence.
 
 ---
 

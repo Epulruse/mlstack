@@ -13,6 +13,7 @@ from pathlib import Path
 
 import yaml
 from mlstack.templates.scripts.run_receipts import read_input_receipt
+from mlstack.templates.scripts.validate import FileSnapshot, scan
 
 import test_contract_smoke as fixture_store
 from test_contract_smoke import CONFIG, DECISION, REPO_ROOT, git
@@ -61,6 +62,51 @@ class RunWorkflowTests(unittest.TestCase):
         self.assertIsNone(receipt["patch_sha256"])
         self.assertEqual(receipt["config_sha256"], sha256(self.config.read_bytes()).hexdigest())
         self.call("seal", NODE)
+
+    def register_dataset(self):
+        settings = yaml.safe_load(self.config.read_bytes())
+        settings["data"]["dataset"] = "ds-synthetic-v1"
+        self.config.write_text(yaml.safe_dump(settings), encoding="utf-8")
+        paths = [self.root / "data" / name for name in ("ratings.csv", "features.bin")]
+        paths[0].parent.mkdir(exist_ok=True)
+        for path in paths:
+            path.write_bytes(b"registered bytes\n")
+        manifest = {"name": "ds-synthetic", "version": 1, "protocol": {}, "components": [
+            {"path": path.relative_to(self.root).as_posix(), "kind": kind,
+             "sha256": sha256(path.read_bytes()).hexdigest()}
+            for path, kind in zip(paths, ("ratings", "features"))
+        ]}
+        (self.root / "datasets" / "ds-synthetic-v1.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+        return paths
+
+    def test_run_stops_before_fit_when_identity_file_drifted(self):
+        self.approve()
+        ratings, _ = self.register_dataset()
+        original = ratings.read_bytes()
+        ratings.write_bytes(b"drifted bytes\n")
+        self.assertFalse(any(f.severity == "blocking" for f in scan(self.root)))
+        error = self.call("run", NODE, expected=2).stderr
+        self.assertIn("ds-synthetic-v1", error)
+        self.assertIn("ratings.csv", error)
+        self.assertIn("SHA256 mismatch", error)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.recovery()["decision"]["used"], 0)
+        ratings.write_bytes(original)
+        self.call("run", NODE)
+
+    def test_doctor_and_runner_can_opt_in_to_large_component_hashes(self):
+        self.approve()
+        _, features = self.register_dataset()
+        features.write_bytes(b"changed features\n")
+        config = self.config.relative_to(self.root).as_posix()
+        checked = json.loads(self.call("doctor", "--verify-data", config, module=True).stdout)
+        self.assertEqual(checked["verified"], ["data/ratings.csv"])
+        self.assertEqual(checked["skipped"], ["data/features.bin"])
+        self.assertIn("features.bin", self.call("doctor", "--verify-data", config,
+                                               "--all-data", expected=2).stderr)
+        self.assertIn("features.bin", self.call("run", NODE, "--all-data", expected=2).stderr)
+        self.assertFalse(self.out.exists())
+        self.call("run", NODE)
 
     def test_snapshot_captures_code_and_inputs_without_nesting_prior_patches(self):
         self.approve()
@@ -336,6 +382,17 @@ else:
                        check=True, capture_output=True, timeout=30)
         self.assertEqual(self.recovery()["nodes"][0]["state"], "recorded")
         self.assertEqual(read_input_receipt(self.root, {"node": NODE, **patch["receipt"]})["metrics"]["gate.rmse_budget"], 0)
+        files = FileSnapshot()
+        record, _, _ = files.yaml(self.node_path)
+        self.assertEqual(files.node_view(self.directory, record)["status"], "done")
+        published_patch = self.directory / "patch.diff"
+        original_patch = published_patch.read_bytes()
+        try:
+            published_patch.write_bytes(original_patch[:-1] + b"!")
+            self.assertFalse(any(f.rule == "execution-receipt" for f in scan(self.root, files=files)))
+            self.assertTrue(any(f.rule == "execution-receipt" for f in scan(self.root)))
+        finally:
+            published_patch.write_bytes(original_patch)
         self.write_node(decision=DECISION_ID, metrics={"gate.rmse_budget": 1}, **patch)
         result = subprocess.run([sys.executable, "-B", str(REPO_ROOT / "scripts/validate.py")], cwd=self.root,
                                 capture_output=True, text=True, timeout=30)

@@ -8,7 +8,8 @@ Subcommands:
         .gitignore (never pushes).
     mlstack build [--check]
         Plugin artifact build, dispatched lazily to mlstack.build.run(argv).
-    mlstack doctor (--preflight CONFIG | --smoke CONFIG) | mlstack run NODE | mlstack resume [NODE] [--json]
+    mlstack doctor (--preflight CONFIG | --smoke CONFIG | --verify-data CONFIG)
+    mlstack run NODE | mlstack resume [NODE] [--json]
         Project contract checks, execution receipt, and read-only recovery.
     mlstack seal NODE [--include-patch]
         Publish the durable evidence for a completed run.

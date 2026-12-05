@@ -31,7 +31,7 @@ Fidelity reference, not production code: a throwaway prototype (internal referen
   ```
 
 - Python-first helper under `scripts/`, harness-neutral, no sh-specific syntax (`packaging.md`).
-- The refresh key **re-scans the file store and reports elapsed ms**. Show the new tree first; run full validation in the background and report its time separately. Mark Findings as checking until validation for the current snapshot completes; never publish stale results. The validator CLI remains synchronous.
+- The refresh key **re-scans the file store in the background and reports elapsed ms**. The previous tree stays usable while the scan runs. Apply only the newest requested tree, then run full validation in the background and report its time separately. Hide previous Findings until validation for the new snapshot completes; never publish stale results. The validator CLI remains synchronous.
 
 ### Language / 语言
 
@@ -68,7 +68,7 @@ Fidelity reference, not production code: a throwaway prototype (internal referen
 
 ### Findings at launch
 
-- The Viewer **runs the validator checks by importing the same validator module** (`scripts/validate.py`) — one implementation, no separate validator subprocess. Within a refresh they share in-memory YAML bytes and parsing results; Git checks batch commit lookups and verify patches with an isolated temporary Git index, not a checkout.
+- The Viewer **runs the validator checks by importing the same validator module** (`scripts/validate.py`) — one implementation, no separate validator subprocess. Within a refresh they share in-memory bytes, parsed records, and computed digests. Git checks batch commit lookups and check each distinct patch at each resolved commit once per scan, with an isolated temporary Git index, not a checkout.
 - Render **Findings** conspicuously, **grouped by severity** (blocking / advisory), each carrying record id + rule name + detail.
 - **The Viewer never refuses to render.** It renders everything it can parse; a record that fails to parse or cannot be read is surfaced as a blocking Finding while the rest of the store still renders.
 - Findings are **derived, never persisted** — re-derived each scan, no second authority.
@@ -192,7 +192,7 @@ All derived, never stored:
 - A derived **"beats range"** annotation is **suppressed unless BOTH compared sides have ≥2 independent replicates**; show `range test n/a (init n=1 vs 3)` instead. At n=1 the range is 0, so `delta > range` would pass vacuously.
 - When both sides qualify, the range used is the **larger of the two** (conservative).
 - The agent's recorded **`claim` remains the authority** — a derived annotation can never contradict a recorded `unconfirmed`.
-- This is **Viewer-only derived rendering: the validator does not check it.** The validator keeps only the machine floor (`claim: confirmed` requires ≥2 independent replicates in `sample` — `store.md`).
+- The range annotation is **Viewer-only**. The validator checks sample eligibility and independent replicate counts, not delta versus range (see [store.md](store.md#97-validator-checklist)).
 
 ### Current best
 

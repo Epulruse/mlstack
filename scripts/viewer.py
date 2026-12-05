@@ -41,8 +41,9 @@ from textual.widgets import DataTable, Footer, Header, Input, Static, Tree
 # Fixed interface of scripts/validate.py (§9.8: import the same validator module,
 # never shell out). Both scripts live in scripts/, so this import works when the
 # viewer is invoked as `python scripts/viewer.py` from repo root.
-from validate import scan, external_temp, FileSnapshot, Finding, BLOCKING, ADVISORY
-from run_receipts import ReceiptError, node_view
+from validate import (scan, external_temp, FileSnapshot, Finding, BLOCKING, ADVISORY,
+                      finite_readout, init_replicate_key)
+from run_receipts import ReceiptError
 from viewer_graph import graph_html
 
 # UI localization (chrome only). make_t(lang) -> t(key, **kw); resolve_lang(None)
@@ -284,12 +285,17 @@ class Store:
         return best, grp
 
     def independent_replicates(self, ids) -> list[str]:
-        # §6.3/§10.7 machine definition (same as validate.py): independent
-        # replicate = replication-kind node with seed_semantics init. The
-        # family root is not itself a replicate.
-        return [i for i in ids
-                if i in self.nodes and self.kind.get(i) == "replication"
-                and self.nodes[i].seed_semantics == "init"]
+        def config_for(nid):
+            return self.nodes[nid].config if nid in self.nodes else {}
+
+        representatives = {}
+        for nid in ids:
+            node = self.nodes.get(nid)
+            if node is not None and node.status in {"done", "pruned"} and finite_readout(node.primary_value):
+                key = init_replicate_key(nid, self.kind, config_for)
+                if key is not None:
+                    representatives.setdefault(key, nid)
+        return list(representatives.values())
 
     def aggregates(self, ids, key=None):
         vals = []
@@ -354,7 +360,7 @@ def scan_store(root: Path, tr=None) -> Store:
         if not isinstance(nid, str) or not nid:
             nid = d.name
         try:
-            rec = node_view(root, d.name, rec, files)
+            rec = files.node_view(d, rec)
         except (ReceiptError, OSError) as exc:
             store.errors.append((nid, str(exc)))
             rec = {key: rec[key] for key in ("id", "title", "analysis") if key in rec}
@@ -473,7 +479,8 @@ def run_validate(root: Path, files: FileSnapshot) -> tuple[list[Finding], str | 
 
 def banner_text(store: Store, findings: list[Finding], validator_error: str | None,
                 fold: bool, refresh_ms: float | None = None, tr=None, *,
-                checking=False, validation_ms: float | None = None) -> Text:
+                pending: str | None = None, validation_ms: float | None = None,
+                refresh_error: str | None = None) -> Text:
     tr = tr or EN
     t = Text()
     head = (tr("banner.refresh", ms=f"{refresh_ms:.0f}") if refresh_ms is not None
@@ -481,12 +488,14 @@ def banner_text(store: Store, findings: list[Finding], validator_error: str | No
     t.append(tr("banner.summary", head=head, nodes=len(store.nodes),
                 comparisons=len(store.comparisons),
                 fold=tr("fold_on") if fold else tr("fold_off")), style="bold")
-    if checking:
-        t.append(tr("banner.checking"), style="cyan bold")
+    if pending:
+        t.append(pending, style="cyan bold")
     elif validation_ms is not None:
         t.append(tr("banner.checked", ms=f"{validation_ms:.0f}"), style="dim")
     if validator_error:
         t.append(tr("banner.validator_failed", error=validator_error), style="red bold")
+    if refresh_error:
+        t.append(tr("banner.refresh_failed", error=refresh_error), style="red bold")
     blocking = [f for f in findings if f.severity == BLOCKING]
     advisory = [f for f in findings if f.severity == ADVISORY]
     other = [f for f in findings if f.severity not in (BLOCKING, ADVISORY)]
@@ -506,7 +515,7 @@ def banner_text(store: Store, findings: list[Finding], validator_error: str | No
             t.append(tr("banner.more_findings", n=len(advisory) - 6), style="yellow")
     for f in other[:4]:
         t.append(f"  {f.record_id}: {f.rule} ({f.severity}) — {f.detail}\n", style="yellow")
-    if not findings and not validator_error and not checking:
+    if not (findings or validator_error or refresh_error or pending):
         t.append(tr("banner.none"), style="dim")
     for label, err in store.errors[:4]:
         t.append(tr("banner.unreadable", label=label, error=err), style="red bold")
@@ -923,10 +932,10 @@ class LookupScreen(Screen):
 
     BINDINGS = [("escape", "app.pop_screen", "back"), ("ctrl+y", "copy_row", "copy")]
 
-    def __init__(self, title, rows, tr, *, checking=False):
+    def __init__(self, title, rows, tr, *, pending=None):
         super().__init__()
         self.lookup_title, self.rows, self.tr = title, rows, tr
-        self.checking, self.matches = checking, []
+        self.pending, self.matches = pending, []
         _localize_bindings(self, tr, {"app.pop_screen": "bind.back", "copy_row": "bind.copy"})
 
     def compose(self) -> ComposeResult:
@@ -943,8 +952,8 @@ class LookupScreen(Screen):
         self._filter("")
         self.query_one(Input).focus()
 
-    def update_rows(self, rows, *, checking):
-        self.rows, self.checking = rows, checking
+    def update_rows(self, rows, *, pending):
+        self.rows, self.pending = rows, pending
         self._filter(self.query_one(Input).value)
 
     def _filter(self, query):
@@ -959,7 +968,7 @@ class LookupScreen(Screen):
 
     def _set_detail(self, row):
         text = (self.matches[row][2] if 0 <= row < len(self.matches) else
-                self.tr("banner.checking").strip() if self.checking else self.tr("lookup.empty"))
+                self.pending.strip() if self.pending else self.tr("lookup.empty"))
         self.query_one("#lookup-detail", Static).update(Text(text))
 
     def on_input_changed(self, event: Input.Changed):
@@ -1034,6 +1043,8 @@ class ViewerApp(App):
         self.validator_error = None
         self.refresh_ms = self.validation_ms = None
         self.checking = True
+        self.refreshing = False
+        self.refresh_error = None
         self._validation_running = False
         self._generation = 0
         self._findings_screen: LookupScreen | None = None
@@ -1073,13 +1084,23 @@ class ViewerApp(App):
             self._graph_temp = None
 
     def _render_banner(self):
+        pending = self._store_activity()
         self.screen_stack[0].query_one("#findings", Static).update(
             banner_text(self.store, self.findings, self.validator_error, self.fold,
-                        self.refresh_ms, self.tr, checking=self.checking,
-                        validation_ms=self.validation_ms))
+                        self.refresh_ms, self.tr, pending=pending, validation_ms=self.validation_ms,
+                        refresh_error=self.refresh_error))
+        if self._findings_screen is not None and self._findings_screen.is_mounted:
+            self._findings_screen.update_rows(self._finding_rows(), pending=pending)
+
+    def _store_activity(self):
+        if self.refreshing:
+            return self.tr("banner.refreshing")
+        if self.checking:
+            return self.tr("banner.checking")
+        return None
 
     def _queue_validation(self):
-        if self._validation_running:
+        if self.refreshing or not self.checking or self._validation_running:
             return  # Coalesce checks; the worker will pick up only the newest snapshot.
         self._validation_running = True
         generation, store = self._generation, self.store
@@ -1103,8 +1124,6 @@ class ViewerApp(App):
         self.findings, self.validator_error = result
         self.checking, self.validation_ms = False, ms
         self._render_banner()
-        if self._findings_screen is not None and self._findings_screen.is_mounted:
-            self._findings_screen.update_rows(self._finding_rows(), checking=False)
 
     def _render_all(self) -> None:
         self._render_banner()
@@ -1115,13 +1134,14 @@ class ViewerApp(App):
         if self.selected:
             self._select(self.selected)
         else:
-            self.query_one("#breadcrumb", Static).update(Text(""))
-            self.query_one("#detail", Static).update(
+            self.screen_stack[0].query_one("#breadcrumb", Static).update(Text(""))
+            self.screen_stack[0].query_one("#detail", Static).update(
                 Text(self.tr("app.no_nodes", path=str(self.root / "experiments")),
                      style="dim"))
 
     def _build_tree(self) -> None:
-        tree = self.query_one("#tree", Tree)
+        screen = self.screen_stack[0]
+        tree = screen.query_one("#tree", Tree)
         tree.clear()
         tree.show_root = False
         tree.root.expand()
@@ -1139,7 +1159,7 @@ class ViewerApp(App):
                         desc.add(ch)
                         stack.append(ch)
             keep &= anc | desc
-        self.query_one("#topo-title", Static).update(topo_title(
+        screen.query_one("#topo-title", Static).update(topo_title(
             self.store, self.fold, self.tr, skipped=skipped, filtered=len(self.by_id) - len(keep)))
         added: dict[str, object] = {}
 
@@ -1190,9 +1210,10 @@ class ViewerApp(App):
         if nid not in self.store.nodes:
             return
         self.selected = nid
-        self.query_one("#breadcrumb", Static).update(
+        screen = self.screen_stack[0]
+        screen.query_one("#breadcrumb", Static).update(
             breadcrumb_text(self.store, nid, self.tr))
-        self.query_one("#detail", Static).update(
+        screen.query_one("#detail", Static).update(
             detail_text(self.store, self.store.nodes[nid], self.tr))
 
     def select_node(self, nid: str) -> None:
@@ -1219,12 +1240,42 @@ class ViewerApp(App):
         self._render_all()
 
     def action_refresh(self) -> None:
-        t0 = time.perf_counter()
-        self.store = scan_store(self.root, self.tr)
-        self.refresh_ms = (time.perf_counter() - t0) * 1000
+        start_refresh = not self.refreshing
+        self.refresh_error = None
         self.findings, self.validator_error, self.validation_ms = [], None, None
-        self.checking = True
+        self.checking = self.refreshing = True
         self._generation += 1
+        self._render_banner()
+        if start_refresh:
+            self._queue_refresh()
+
+    def _queue_refresh(self):
+        generation = self._generation
+
+        def refresh():
+            start = time.perf_counter()
+            try:
+                store, error = scan_store(self.root, self.tr), None
+            except Exception as exc:
+                store, error = None, f"{type(exc).__name__}: {exc}"
+            try:
+                self.call_from_thread(self._refresh_finished, generation, store, error,
+                                      (time.perf_counter() - start) * 1000)
+            except RuntimeError:
+                pass
+
+        self.run_worker(refresh, thread=True, group="store-refresh", exit_on_error=False)
+
+    def _refresh_finished(self, generation, store, error, ms):
+        if generation != self._generation:
+            self._queue_refresh()
+            return
+        self.refreshing = False
+        if error is not None:
+            self.refresh_error, self.checking = error, False
+            self._render_banner()
+            return
+        self.store, self.refresh_ms = store, ms
         self._render_all()
         self._queue_validation()
 
@@ -1249,11 +1300,14 @@ class ViewerApp(App):
                  f.record_id if f.record_id in self.store.nodes else None) for f in self.findings]
         if self.validator_error:
             rows.append(("(store)", "validator", self.validator_error, None))
+        if self.refresh_error:
+            rows.append(("(store)", self.tr("bind.refresh"),
+                         self.tr("banner.refresh_failed", error=self.refresh_error).strip(), None))
         return rows
 
     def action_findings(self) -> None:
         screen = LookupScreen(self.tr("lookup.findings"), self._finding_rows(),
-                              self.tr, checking=self.checking)
+                              self.tr, pending=self._store_activity())
         self._findings_screen = screen
 
         def closed(nid):

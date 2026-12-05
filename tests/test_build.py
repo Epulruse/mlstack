@@ -14,9 +14,11 @@ import json
 import re
 import tomllib
 import unittest
+from importlib.metadata import version
 from pathlib import Path
 
 import yaml
+import mlstack
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -53,7 +55,10 @@ ANTIGRAVITY_KEYS = {
     "source", "sourcePath", "source_path",
 }
 
-PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md", "packaging.md")
+PROTOCOL_DOCS = (
+    "workflow.md", "store.md", "contract.md", "viewer.md", "packaging.md",
+    "methodology/PRIORS.md", "methodology/NULLS.md", "methodology/PROTOCOL.md",
+)
 HELPER_SCRIPTS = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 VERSIONED_MANIFESTS = (
     "plugin.json",
@@ -62,15 +67,12 @@ VERSIONED_MANIFESTS = (
     ".antigravity-plugin/plugin.json",
 )
 CONSULT_BUNDLE_FILES = ("SKILL.md", "scripts/consult.py")
-METHODOLOGY_BUNDLE_FILES = ("SKILL.md", "PRIORS.md", "NULLS.md", "PROTOCOL.md")
 EXPECTED_OUTPUTS = (
     ["skills/experiment-tree-workflow/SKILL.md", "skills/mlstack-init/SKILL.md"]
     + [f"skills/multi-model-consult/{n}" for n in CONSULT_BUNDLE_FILES]
-    + [f"skills/experiment-methodology/{n}" for n in METHODOLOGY_BUNDLE_FILES]
     + [f"skills/experiment-tree-workflow/protocols/{n}" for n in PROTOCOL_DOCS]
     + [f"skills/experiment-tree-workflow/scripts/{n}" for n in HELPER_SCRIPTS]
     + [f"protocols/{n}" for n in PROTOCOL_DOCS]
-    + [f"protocols/methodology/{n}" for n in METHODOLOGY_BUNDLE_FILES]
     + [f"scripts/{n}" for n in HELPER_SCRIPTS]
     + ["AGENTS.md", "CLAUDE.md", "GLOSSARY.md"]
     + [
@@ -135,10 +137,11 @@ class BuildTests(unittest.TestCase):
             extra.unlink()
         self.assertEqual(build.run(["--check"]), 0)
 
-    def test_check_detects_drift_in_methodology_bundle(self):
-        target = ROOT / "skills" / "experiment-methodology" / "PRIORS.md"
+    def test_check_detects_drift_in_bundled_methodology(self):
+        directory = ROOT / "skills" / "experiment-tree-workflow" / "protocols" / "methodology"
+        target = directory / "PRIORS.md"
         original = target.read_bytes()
-        extra = ROOT / "skills" / "experiment-methodology" / "_drift.md"
+        extra = directory / "_drift.md"
         try:
             target.write_bytes(original + b"\n<!-- drift -->\n")
             extra.write_text("drift\n", encoding="utf-8")
@@ -175,6 +178,7 @@ class BuildTests(unittest.TestCase):
         else:
             expected = "0.1.0"  # documented fallback while pyproject is absent
         self.assertEqual(build.read_version(ROOT), expected)
+        self.assertEqual(mlstack.__version__, version("mlstack"))
         for rel in VERSIONED_MANIFESTS:
             manifest = json.loads((ROOT / rel).read_text(encoding="utf-8"))
             self.assertEqual(manifest["version"], expected, rel)
@@ -221,43 +225,11 @@ class BuildTests(unittest.TestCase):
                 (dest / rel).read_bytes(), (src / rel).read_bytes(), rel
             )
 
-    def test_methodology_bundle_copied_verbatim(self):
-        # experiment-methodology: templates/skills/<name>/ -> skills/<name>/,
-        # self-contained (SKILL.md + PRIORS.md + NULLS.md + PROTOCOL.md),
-        # every file byte-identical, no extras, nothing missing.
-        src = ROOT / "src" / "mlstack" / "templates" / "skills" / "experiment-methodology"
-        dest = ROOT / "skills" / "experiment-methodology"
-        src_files = {
-            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file() and "__pycache__" not in f.parts
-        }
-        dest_files = {
-            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() and "__pycache__" not in f.parts
-        }
-        self.assertEqual(src_files, dest_files)
-        self.assertEqual(src_files, set(METHODOLOGY_BUNDLE_FILES))
-        for rel in sorted(src_files):
-            self.assertEqual(
-                (dest / rel).read_bytes(), (src / rel).read_bytes(), rel
-            )
-
-    def test_root_methodology_matches_templates(self):
-        # protocols/methodology/ — the project-local copy init scaffolds —
-        # is regenerated verbatim from the same canonical skill templates as
-        # the plugin bundle; no extras, nothing missing.
-        src = ROOT / "src" / "mlstack" / "templates" / "skills" / "experiment-methodology"
-        dest = ROOT / "protocols" / "methodology"
-        src_files = {
-            f.relative_to(src).as_posix() for f in src.rglob("*") if f.is_file() and "__pycache__" not in f.parts
-        }
-        dest_files = {
-            f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() and "__pycache__" not in f.parts
-        }
-        self.assertEqual(src_files, dest_files)
-        self.assertEqual(src_files, set(METHODOLOGY_BUNDLE_FILES))
-        for rel in sorted(src_files):
-            self.assertEqual(
-                (dest / rel).read_bytes(), (src / rel).read_bytes(), rel
-            )
+    def test_methodology_is_reference_only(self):
+        self.assertFalse((ROOT / "skills" / "experiment-methodology" / "SKILL.md").exists())
+        self.assertFalse((ROOT / "protocols" / "methodology" / "SKILL.md").exists())
+        self.assertFalse((ROOT / "skills" / "experiment-tree-workflow" /
+                          "protocols" / "methodology" / "SKILL.md").exists())
 
     def test_root_instance_matches_templates(self):
         templates = ROOT / "src" / "mlstack" / "templates"
@@ -328,7 +300,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(
             plugin["skills"],
             ["./skills/experiment-tree-workflow", "./skills/mlstack-init",
-             "./skills/multi-model-consult", "./skills/experiment-methodology"],
+             "./skills/multi-model-consult"],
         )
         marketplace = json.loads(
             (ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")

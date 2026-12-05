@@ -23,7 +23,7 @@ PROTOCOL_DOCS = ("workflow.md", "store.md", "contract.md", "viewer.md",
                  "packaging.md")
 SCRIPT_FILES = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 SEED_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md", "PROJECT.md")
-METHODOLOGY_FILES = ("SKILL.md", "PRIORS.md", "NULLS.md", "PROTOCOL.md")
+METHODOLOGY_FILES = ("PRIORS.md", "NULLS.md", "PROTOCOL.md")
 
 
 def snapshot(root: Path) -> dict[str, bytes]:
@@ -129,17 +129,17 @@ class ScaffoldTest(unittest.TestCase):
     # -- methodology references (protocols/methodology/) ---------------------
 
     def methodology_src(self):
-        return scaffold.templates_root() / "skills" / "experiment-methodology"
+        return scaffold.templates_root() / "protocols" / "methodology"
 
     def test_methodology_scaffolded_in_empty_dir(self):
         report = self.init()
         for name in METHODOLOGY_FILES:
             deployed = self.target / "protocols" / "methodology" / name
             self.assertTrue(deployed.is_file(), name)
-            # Byte-identical to the canonical skill-bundle templates.
             self.assertEqual(deployed.read_bytes(),
                              (self.methodology_src() / name).read_bytes(), name)
             self.assertIn(f"protocols/methodology/{name}", report.created)
+        self.assertFalse((self.target / "protocols" / "methodology" / "SKILL.md").exists())
 
     def test_methodology_preserved_when_differing(self):
         dest = self.target / "protocols" / "methodology"
@@ -151,7 +151,7 @@ class ScaffoldTest(unittest.TestCase):
         self.assertEqual((dest / "PRIORS.md").read_text(encoding="utf-8"),
                          user_priors)
         # The other references are still scaffolded around the user's file.
-        for name in ("SKILL.md", "NULLS.md", "PROTOCOL.md"):
+        for name in ("NULLS.md", "PROTOCOL.md"):
             self.assertIn(f"protocols/methodology/{name}", report.created)
 
     def test_methodology_idempotent_second_run(self):
@@ -169,10 +169,17 @@ class ScaffoldTest(unittest.TestCase):
         dest = self.target / "protocols" / "methodology"
         dest.mkdir(parents=True)
         (dest / "NULLS.md").write_text("user edits\n", encoding="utf-8")
+        legacy = dest / "SKILL.md"
+        legacy.write_bytes(b"local notes in an old methodology skill\n")
+        workflow = dest.parent / "workflow.md"
+        workflow.write_bytes(b"old workflow\n")
         report = self.init(force=True)
+        self.assertIn("protocols/workflow.md", report.overwritten)
         self.assertIn("protocols/methodology/NULLS.md", report.overwritten)
         self.assertEqual((dest / "NULLS.md").read_bytes(),
                          (self.methodology_src() / "NULLS.md").read_bytes())
+        self.assertEqual(legacy.read_bytes(), b"local notes in an old methodology skill\n")
+        self.assertNotIn(b"experiment-methodology", workflow.read_bytes())
 
     # -- adopt-existing-repo ------------------------------------------------
 

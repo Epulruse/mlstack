@@ -7,11 +7,7 @@ Deploys the canonical templates (package data, resolved via
   src/ data/ runs/``; ``.gitkeep`` in the committed ones, ``runs/`` is
   gitignored),
 * seed files (``AGENTS.md``, ``CLAUDE.md``, ``GLOSSARY.md``, ``PROJECT.md``),
-* ``protocols/`` and ``scripts/`` documents,
-* the governing methodology references under ``protocols/methodology/``
-  (project-local copy of the ``experiment-methodology`` skill bundle —
-  searchable and drivable offline; the plugin bundle is the distribution
-  source),
+* ``protocols/`` and its references, plus the helper ``scripts/``,
 * thin project skill copies under ``.agents/skills/`` and ``.claude/skills/``.
 
 Merge rules (never rewrite unrelated user content):
@@ -361,6 +357,17 @@ def _validate(target: Path, venv_python: Path | None,
     report.validator_output = (proc.stdout + proc.stderr).strip()
 
 
+def _deploy_tree(source, target: Path, relative: Path, force: bool, report: InitReport) -> None:
+    for entry in sorted(source.iterdir(), key=lambda item: item.name):
+        if entry.name.startswith(".") or entry.name == "__pycache__" or entry.name.endswith(".pyc"):
+            continue
+        path = relative / entry.name
+        if entry.is_dir():
+            _deploy_tree(entry, target, path, force, report)
+        elif entry.is_file():
+            _copy_bytes(entry.read_bytes(), target / path, path.as_posix(), force, report)
+
+
 def init(target: Path | str, *, force: bool = False,
          no_venv: bool = False, git_init: bool = False, with_viewer: bool = False) -> InitReport:
     """Scaffold (or re-scaffold) an experiment-tree project at ``target``."""
@@ -396,23 +403,7 @@ def init(target: Path | str, *, force: bool = False,
 
     # Protocol docs and scripts.
     for subdir in ("protocols", "scripts"):
-        for entry in sorted((tpl / subdir).iterdir(), key=lambda e: e.name):
-            if not entry.is_file() or entry.name.startswith("."):
-                continue
-            _copy_bytes(entry.read_bytes(), target / subdir / entry.name,
-                        f"{subdir}/{entry.name}", force, report)
-
-    # Methodology references: project-local copy of the governing
-    # experiment-methodology bundle (same canonical templates as the plugin
-    # bundle, which stays the distribution source). Plain project files under
-    # protocols/methodology/ — searchable and drivable offline.
-    methodology_src = tpl / "skills" / "experiment-methodology"
-    for entry in sorted(methodology_src.iterdir(), key=lambda e: e.name):
-        if not entry.is_file() or entry.name.startswith("."):
-            continue
-        _copy_bytes(entry.read_bytes(),
-                    target / "protocols" / "methodology" / entry.name,
-                    f"protocols/methodology/{entry.name}", force, report)
+        _deploy_tree(tpl / subdir, target, Path(subdir), force, report)
 
     # Thin project skill copies (harness-native project skills).
     skill_src = seed / "SKILL.project.md"

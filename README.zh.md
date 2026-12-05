@@ -4,12 +4,14 @@
 
 一套个人 ML 研究工作流，打包为 harness 原生插件，一条命令即可初始化。Agent 探索记录为**实验树（Experiment Tree）**的实验空间——实验节点构成的谱系 DAG——人类则在**分支决策点（Branch Decision Point）**上把握探索方向。工作流本身是 harness 中立的**协议基底（Protocol Substrate）**：纯协议文档加文件约定，任何 agent harness 都能凭一条指令*"读 `protocols/workflow.md` 并照做"*来驱动。插件只是可选的发现性糖衣，绝非前提。
 
-- 词汇权威：[GLOSSARY.md](GLOSSARY.md)——术语须严格照用。
+- 领域术语：[GLOSSARY.md](GLOSSARY.md)。
 - 运行协议：[protocols/workflow.md](protocols/workflow.md)（入口文档）及 [`protocols/`](protocols/) 下的同级文档。
 - 设计理由：[`protocols/`](protocols/) 下的协议文档是运行权威；规划沿革为内部留档（不随产品分发）。
 - 打包与初始化规则：[protocols/packaging.md](protocols/packaging.md)。
 
-本仓库既是 **mlstack 工具**（CLI + 权威模板），也是它自己的**自举（dogfood）实例**（根目录的 `protocols/`、`scripts/` 与 store 均由模板生成，并由同一套工作流驱动）。
+面向单人、单机研究，允许多个 Agent 并行；不托管运行产物，也不协调跨机器团队。
+
+仓库提供 CLI、权威模板和空的项目骨架。要浏览有节点的合成实验树，运行 `.venv\Scripts\python.exe scripts\viewer.py --root tests/fixtures/viewer`。它用于演示查看器（包括校验发现），不是新记录的模板。
 
 ## 快速上手——初始化项目
 
@@ -46,15 +48,13 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 - **每个 harness 只选一条路线。** 插件安装与 `npx skills add` 互斥——两个都装会让每个技能出现两份。
 - Codex 没有非交互的 `plugin install` 子命令；请用 `/plugins` 浏览器。Grok 需要 `--trust`（不带时安装会警告并停止）。
 - `npx skills` 需要 Node ≥ 22.20 与仓库访问；它复制可编辑的技能文件（用 `npx skills update` 手动更新）。
-- 插件附带四个技能：`experiment-tree-workflow`（自包含工作流 bundle）、`mlstack-init`（agent 内初始化器）、`multi-model-consult`（门控的多模型咨询）、`experiment-methodology`（统管实验方法论）。安装插件**绝非必需**——见下文的基底保证。
+- 插件附带三个技能：`experiment-tree-workflow`（自包含工作流）、`mlstack-init`（agent 内初始化器）、`multi-model-consult`（按需触发的多模型咨询）。安装插件**不是必需的**。
 
 **`multi-model-consult`** 并行询问多个模型以获取多元视角——实验结果解读、实验代码审计、或下一轮实验建议。它**严格门控**：只在明确请求时，或工作流可观察地卡住时（调试上限触顶、重复假设失败且无可行延续、或配额耗尽且无可行延续）运行。绝不常开、绝不按节点例行触发；其只读委托只产出**咨询性**输入——最终仍由人类在分支决策点（Branch Decision Point）拍板。它随**插件安装**附带，而非 `mlstack init`；没有它工作流照样完整可驱动。首次使用时会初始化一份持久化、可编辑的名册配置——**`.mlstack/consult.json`**（入库、无密钥）：agent 探测可用的 harness CLI，询问要咨询哪些 harness、哪些模型（一个 harness 可并行跑多个模型），验证可用性后写入配置；日后重新配置就是对该 JSON 的对话式编辑。模型选择**仅限单次调用**——咨询绝不修改被调用 harness 自身的配置；模型缺失或被静默替换时会响亮报错，而不是被顶替。
 
-**`experiment-methodology`** 是每个实验周期的统管方法论——不设门控：缺口发现与维度/保护面（Protection Surface）声明、对照 Null（零效应参照）的比较形式（Comparison Form）、隔离控制与隔离级别（Isolation Level）、运行前冻结的预注册、执行卫生、归因、结论回写。其通用参考在 `mlstack init` 后以项目本地形式存于 **`protocols/methodology/`**（`SKILL.md`、`PRIORS.md`、`NULLS.md`、`PROTOCOL.md`）——可离线检索与驱动；插件 bundle 仍是分发源。项目事实（效应量历史、维度与保护面、单元层级、部署阈值、已检验先验）存于由 `mlstack init` 脚手架生成、orient 时读取的根 **`PROJECT.md`**。它**零 schema 变更**——预注册活在假设/推导散文、自由超参与冻结门（Gate）中——且工作流无需插件安装即可完整驱动：init 之后方法论参考就是普通项目文件。
-
 ## 日常使用
 
-- **驱动工作流：** 读 [`protocols/workflow.md`](protocols/workflow.md) 并照做。循环、角色（Roles）、分支决策点（Branch Decision Points）与运行配额（Run Allowances）都在那里；store/contract/viewer/packaging 细节按引用从同级文档取。
+- **驱动工作流：** 读 [`protocols/workflow.md`](protocols/workflow.md) 并照做。选择研究缺口、预注册对比和解读结果都是主循环的步骤；按步骤查阅参考，把项目特有的事实写进 `PROJECT.md`。
 - **前检与恢复：** `mlstack doctor --preflight <config.yaml>` 检查环境但不拟合；启用前检后，`mlstack run <node-id>` 用同一启动器在训练前检查。`mlstack seal <node-id>` 封存回执，`mlstack resume --json` 给出待关联的回执。也可用 `python scripts/run_workflow.py …`。见[本地运行工具与烟测](protocols/contract.md#optional-local-runner)。
 - **查看器（Viewer）**（实验树的只读 TUI 透镜），在仓库根目录运行：
 
@@ -71,7 +71,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 mlstack/
 ├── src/mlstack/              # Python CLI (init, build) — hand-written
 │   └── templates/            # CANONICAL source: protocols/, scripts/, seed/, skills/
-├── skills/                   # GENERATED plugin bundles: experiment-tree-workflow/, mlstack-init/, multi-model-consult/, experiment-methodology/
+├── skills/                   # GENERATED plugin bundles: experiment-tree-workflow/, mlstack-init/, multi-model-consult/
 ├── plugin.json               # GENERATED — Agent Plugins v1 (Codex / Grok / Qwen native)
 ├── .claude-plugin/           # GENERATED — plugin.json + marketplace.json (Claude native; Codex/Grok compat; Qwen convert; agy import)
 ├── gemini-extension.json     # GENERATED — Gemini CLI extension

@@ -1,7 +1,7 @@
 # PROTOCOL
 
-The machinery of preregistration, execution hygiene, and write-back. Phase 3 freezes,
-Phase 4 executes, Phase 6 archives.
+Reference for preregistration, numerical hygiene, attribution, and write-back.
+Follow the order of work in [the workflow](../workflow.md#the-loop).
 
 Readout-side artifacts and comparison forms live in `NULLS.md`; priors and controls in
 `PRIORS.md`. This file is generic; the project's threshold values and unit hierarchy live in
@@ -199,7 +199,10 @@ replicates are not exempt — and a frozen gate is never relaxed in place (`work
 
 ## Preregistration template
 
-Fill in and freeze before seeing any result.
+Freeze the applicable design choices before seeing the candidate's results. Start with the
+full template for a new design. For a follow-up, cite the frozen design by node ID (and the
+relevant section if needed), then record changes. Revisit any affected readouts, controls,
+support and Gates; an unchanged choice need not be copied into another prose checklist.
 
 ```
 Candidate:           <name>
@@ -209,7 +212,7 @@ Estimand:
   Target effect:     <mean difference | MSE difference | ranking increment | calibration error>
   Conditioning:      <unconditional | outcome subset (take the selection entry from NULLS.md)>
   Inference scope:   <which level the clustering supports>
-Gap:                 <prior | tested in this task? | pipeline already satisfies?>
+Gap:                 <prior | evidence: tested / untested | pipeline fit: satisfied / partial / gap>
 Channel/strength:    <soft → hard | rationale>
 Implicit audit:      <which invariances the current architecture asserts that I never chose>
 Isolation control:   <design>
@@ -259,6 +262,12 @@ and conditions — do not write a fix.
 Report the protection surface alongside; an absent protection surface counts as not
 evaluated, not as not degraded.
 
+Separate three claims about information. Capacity-matched probes, cross-validation and
+regularization sensitivity test whether the representation contains incremental signal.
+Swapping the readout on the same representation tests whether the readout exploits it.
+Evaluation on independent, out-of-group units tests whether an increment transfers. A
+better readout alone does not establish new information in the representation.
+
 ## Conclusion ledger entry format
 
 ```
@@ -295,10 +304,3 @@ Frontier state: <representation/data scale/target caliber changed? | re-estimate
   compute to channels with bigger gaps.
 - Clustering level below the target unit → narrow the inference scope, or add a holdout at
   that level.
-
----
-
-File split: `SKILL.md` = phases + completion criteria; `PRIORS.md` = what to inject + matched
-controls; `NULLS.md` = what to subtract from a readout + how to compare; `PROTOCOL.md` = when
-to freeze, how to compute intervals, how to write back. All project facts live in
-`PROJECT.md`; this bundle carries no project numbers, cases, or ids.

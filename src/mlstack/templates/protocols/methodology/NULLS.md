@@ -1,6 +1,6 @@
 # NULLS
 
-Artifact catalog for diagnostic quantities. Used in Phase 1. Entries are named by
+Artifact catalog for designing comparisons. Entries are named by
 **readout** — scan the titles to locate one.
 
 The null shares the readout's caliber: same input support, same split, same readout budget,
@@ -35,12 +35,12 @@ The entries below are starters, not an exhaustive catalog.
 
 ## Aggregate RMSE improves or worsens
 
-**artifact** MSE = bias² + centered MSE. Two independent degrees of freedom merged by the
-aggregate.
+**artifact** MSE = bias² + centered MSE. The aggregate mixes mean offset with residual spread.
 
-**null** A perfectly calibrated predictor has bias = 0; the remaining centered error is the
-non-bias component (spread and shape). Discrimination is read separately from rank
-correlation — centered error alone does not measure it.
+**null** Use zero global mean bias as the reference for the offset component. A zero mean
+residual can hide systematic errors in different prediction ranges; assess conditional
+calibration separately. Centered MSE is the error left after removing the mean offset, not
+a measure of discrimination. Report rank correlation separately.
 
 **comparison form** Difference, decomposed on MSE; report converted back to RMSE. Report
 rank correlation alongside.
@@ -50,7 +50,7 @@ rank correlation alongside.
 **boundaries** When the improvement lands on centering or rank, even if the aggregate
 worsens, switch to a read-only recheck and preregister it: freeze the predictions, run a
 calibration decomposition, and see whether the gain survives. The aggregate caliber and the
-deployment gate are declared separately in Phase 3.
+deployment gate are declared separately in the preregistration.
 
 ## High-dimensional stage probe gets worse
 

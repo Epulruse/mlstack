@@ -23,6 +23,13 @@ def digest(blob):
     return hashlib.sha256(blob).hexdigest()
 
 
+def fingerprint(config_bytes: bytes, anchor: str, patch_bytes: bytes) -> str:
+    """Canonical fingerprint: sha256(config + NUL + anchor + NUL + patch)."""
+    sha = hashlib.sha256(config_bytes + b"\0" + anchor.encode("ascii") + b"\0")
+    sha.update(patch_bytes)
+    return sha.hexdigest()
+
+
 def _unique_pairs(pairs):
     result = {}
     for key, value in pairs:
@@ -116,21 +123,30 @@ def terminal_receipt(blob, node_id, decision):
 
 
 def read_published(root, node_id, node, files=None):
+    def checksum_at(path, blob):
+        return files.sha256(path) if files is not None else digest(blob)
+
     checksum = _receipt_digest(node.get("receipt"))
-    blob = _read(receipt_path(root, node_id), files)
-    if digest(blob) != checksum:
+    receipt = receipt_path(root, node_id)
+    blob = _read(receipt, files)
+    if checksum_at(receipt, blob) != checksum:
         raise ReceiptError("published receipt checksum does not match node reference")
     payload = terminal_receipt(blob, node_id, node.get("decision"))
-    config = _read(receipt_path(root, node_id, "config.yaml"), files)
-    if digest(config) != payload["config_sha256"]:
+    config = receipt_path(root, node_id, "config.yaml")
+    config_bytes = _read(config, files)
+    if checksum_at(config, config_bytes) != payload["config_sha256"]:
         raise ReceiptError("Frozen Config differs from published receipt")
     dirty = payload["patch_sha256"] is not None
-    patch = _read(receipt_path(root, node_id, "patch.diff"), files) if dirty else b""
-    if dirty and digest(patch) != payload["patch_sha256"]:
+    patch = receipt_path(root, node_id, "patch.diff")
+    patch_bytes = _read(patch, files) if dirty else b""
+    if dirty and checksum_at(patch, patch_bytes) != payload["patch_sha256"]:
         raise ReceiptError("code patch differs from published receipt")
-    if not dirty and receipt_path(root, node_id, "patch.diff").exists():
+    if not dirty and patch.exists():
         raise ReceiptError("unexpected patch for a clean published receipt")
-    expected = digest(config + b"\0" + payload["anchor"].encode("ascii") + b"\0" + patch)
+    if files is not None:
+        expected = files.fingerprint(config, payload["anchor"], patch if dirty else None)
+    else:
+        expected = fingerprint(config_bytes, payload["anchor"], patch_bytes)
     if expected != payload["fingerprint"]:
         raise ReceiptError("fingerprint differs from published receipt")
     return payload

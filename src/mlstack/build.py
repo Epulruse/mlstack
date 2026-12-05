@@ -10,15 +10,10 @@ Outputs (generated — never hand-edit):
   (a) skills/experiment-tree-workflow/ — self-contained plugin skill bundle:
       SKILL.md + protocols/ + scripts/ copied verbatim from templates (Codex
       drops symlinks on install; the bundle references nothing outside itself).
-  (b) skills/mlstack-init/SKILL.md, skills/multi-model-consult/, and
-      skills/experiment-methodology/ — skill templates come in two forms: flat
-      templates/skills/<name>.SKILL.md, or directory-form
-      templates/skills/<name>/ (SKILL.md + supporting files such as scripts/,
-      PRIORS.md, NULLS.md, PROTOCOL.md), copied verbatim as a self-contained
-      bundle.
-  (c) Root dogfood instance: protocols/ (including protocols/methodology/ — the
-      project-local methodology references, same canonical templates as the
-      skills/experiment-methodology/ bundle), scripts/ (validator and Viewer bundle),
+  (b) skills/mlstack-init/SKILL.md and skills/multi-model-consult/ — flat or
+      directory-form skill templates copied verbatim as self-contained bundles.
+  (c) Root dogfood instance: protocols/ (including the methodology references),
+      scripts/ (validator and Viewer bundle),
       AGENTS.md, CLAUDE.md, GLOSSARY.md (from templates/seed), and the two thin
       project skill copies (.agents/skills/... and .claude/skills/..., from
       templates/seed/SKILL.project.md).
@@ -58,8 +53,7 @@ KEYWORDS = [
 AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 
-SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult",
-              "experiment-methodology")
+SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult")
 ROOT_SCRIPTS = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 SEED_ROOT_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
 PROJECT_SKILL_COPIES = (
@@ -145,13 +139,6 @@ def plan(root: Path) -> dict[str, bytes]:
     # (c) root dogfood instance.
     for rel, data in _tree_bytes(templates / "protocols").items():
         out[f"protocols/{rel}"] = data
-    # Project-local methodology references: the same copy init scaffolds into
-    # a target's protocols/methodology/ (canonical source: the methodology
-    # skill templates; the plugin bundle above stays the distribution source).
-    # protocols/ is an owned tree, so these outputs ride the drift gate and
-    # the unexpected-file scan.
-    for rel, data in _tree_bytes(templates / "skills" / "experiment-methodology").items():
-        out[f"protocols/methodology/{rel}"] = data
     for name in ROOT_SCRIPTS:
         out[f"scripts/{name}"] = (templates / "scripts" / name).read_bytes()
     for name in SEED_ROOT_FILES:

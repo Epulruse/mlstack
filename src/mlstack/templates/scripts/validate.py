@@ -29,8 +29,10 @@ import yaml
 
 if __package__:
     from .run_receipts import ReceiptError, artifact_path, node_view, read_input_receipt
+    from .run_receipts import fingerprint as _fingerprint
 else:
     from run_receipts import ReceiptError, artifact_path, node_view, read_input_receipt
+    from run_receipts import fingerprint as _fingerprint
 
 BLOCKING = "blocking"
 ADVISORY = "advisory"
@@ -109,6 +111,9 @@ class FileSnapshot:
         self._bytes = {}
         self._yaml = {}
         self._paths = {}
+        self._digests = {}
+        self._fingerprints = {}
+        self._node_views = {}
 
     def paths(self, directory: Path, pattern: str, *, directories=False):
         key = (directory, pattern, directories)
@@ -132,6 +137,25 @@ class FileSnapshot:
         if path not in self._yaml:
             self._yaml[path] = self._parse(path)
         return self._yaml[path]
+
+    def sha256(self, path: Path) -> str:
+        if path not in self._digests:
+            self._digests[path] = _config_hash(self.read_bytes(path))
+        return self._digests[path]
+
+    def fingerprint(self, config: Path, anchor: str, patch: Path | None) -> str:
+        key = (config, anchor, patch)
+        if key not in self._fingerprints:
+            self._fingerprints[key] = _fingerprint(
+                self.read_bytes(config), anchor, self.read_bytes(patch) if patch is not None else b"")
+        return self._fingerprints[key]
+
+    def node_view(self, directory: Path, record: dict) -> dict:
+        if "receipt" not in record:
+            return record
+        if directory not in self._node_views:
+            self._node_views[directory] = node_view(directory.parent.parent, directory.name, record, self)
+        return self._node_views[directory]
 
     def _parse(self, path):
         """Return (data, duplicate_keys, error_string)."""
@@ -194,13 +218,6 @@ def _parse_ts(value) -> datetime | None:
 def _config_hash(config_bytes: bytes) -> str:
     """Canonical config_hash: sha256 hex of the exact config.yaml bytes."""
     return hashlib.sha256(config_bytes).hexdigest()
-
-
-def _fingerprint(config_bytes: bytes, anchor_sha: str, patch_bytes: bytes) -> str:
-    """Canonical fingerprint: sha256(config + NUL + anchor sha + NUL + patch)."""
-    return hashlib.sha256(
-        config_bytes + b"\x00" + anchor_sha.encode("ascii") + b"\x00" + patch_bytes
-    ).hexdigest()
 
 
 def _is_diagnostic_name(name: str) -> bool:
@@ -311,6 +328,7 @@ class _Git:
         self.error: str | None = None
         self._temp = None
         self._indexes: set[str] = set()
+        self._patch_checks: dict[tuple[str, bytes], tuple[bool, str]] = {}
 
     def _run(self, args, *, input=None, index=None):
         env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1"}
@@ -344,6 +362,9 @@ class _Git:
 
     def patch_applies(self, sha: str, patch_bytes: bytes) -> tuple[bool, str]:
         oid = self.anchors[sha]
+        key = (oid, patch_bytes)
+        if key in self._patch_checks:
+            return self._patch_checks[key]
         try:
             if self._temp is None:
                 self._temp = external_temp(self.root, "mlstack-index-")
@@ -356,7 +377,9 @@ class _Git:
             proc = self._run(["apply", "--cached", "--check", "-"], input=patch_bytes, index=index)
         except (OSError, subprocess.SubprocessError) as exc:
             return False, f"Git patch check failed to run: {exc}"
-        return proc.returncode == 0, proc.stderr.decode(errors="replace").strip()
+        result = (proc.returncode == 0, proc.stderr.decode(errors="replace").strip())
+        self._patch_checks[key] = result
+        return result
 
     def close(self):
         if self._temp is not None:
@@ -367,8 +390,7 @@ class _Git:
 # Record containers
 # --------------------------------------------------------------------------
 class _NodeRec:
-    __slots__ = ("dir_name", "path", "node", "config", "node_ok", "config_ok",
-                 "config_bytes", "id", "status")
+    __slots__ = ("dir_name", "path", "node", "config", "node_ok", "config_ok", "id", "status")
 
     def __init__(self, path: Path):
         self.dir_name = path.name
@@ -377,7 +399,6 @@ class _NodeRec:
         self.config: dict = {}
         self.node_ok = False
         self.config_ok = False
-        self.config_bytes: bytes = b""
         self.id = path.name
         self.status: str | None = None
 
@@ -436,13 +457,12 @@ def scan(root: Path, *, files: FileSnapshot | None = None) -> list[Finding]:
                 rec.node_ok = True
             else:
                 rec.config_ok = True
-                rec.config_bytes = files.read_bytes(fpath)
         if rec.node_ok:
             declared = rec.node.get("id")
             if isinstance(declared, str) and declared:
                 rec.id = declared
             try:
-                rec.node = node_view(root, rec.dir_name, rec.node, files)
+                rec.node = files.node_view(rec.path, rec.node)
             except (ReceiptError, OSError) as exc:
                 add(rec.id, "execution-receipt", BLOCKING, str(exc))
                 rec.node_ok = False
@@ -479,8 +499,10 @@ def scan(root: Path, *, files: FileSnapshot | None = None) -> list[Finding]:
         git.load_anchors(_anchor_sha(rec.node.get("code_ref")) for rec in nodes.values()
                          if rec.status in _EXECUTED and rec.node_ok and rec.config_ok)
         _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, files, add)
-        _check_comparisons(nodes_by_id, kinds, comparisons, add)
-        _check_decisions(nodes, nodes_by_id, comparisons, decisions, add)
+        invalid_nodes = {finding.record_id for finding in findings if finding.severity == BLOCKING}
+        _check_comparisons(nodes_by_id, kinds, comparisons, invalid_nodes, add)
+        blocked = {finding.record_id for finding in findings if finding.severity == BLOCKING}
+        _check_decisions(nodes, nodes_by_id, comparisons, decisions, blocked, add)
         _check_registry(root, registry, add)
         _check_collisions(nodes, files, add)
         _check_ledger(root, nodes_by_id, comparisons, decisions, add)
@@ -759,7 +781,7 @@ def _check_execution(rec: _NodeRec, git: _Git, files: FileSnapshot, add):
     try:
         patch_bytes = files.read_bytes(patch_path)
     except FileNotFoundError:
-        patch_bytes = b""
+        patch_path = None
         if dirty:
             add(rid, "patch-applies", BLOCKING,
                 f"code_ref.dirty is true but {patch_name} is missing; the patch is mandatory")
@@ -774,15 +796,16 @@ def _check_execution(rec: _NodeRec, git: _Git, files: FileSnapshot, add):
 
     # Canonical hashes (fixed): config_hash = sha256(config bytes);
     # fingerprint = sha256(config + NUL + anchor sha + NUL + patch bytes).
+    config = rec.path / "config.yaml"
     stored_hash = _hexstr(node.get("config_hash"))
-    expected_hash = _config_hash(rec.config_bytes)
+    expected_hash = files.sha256(config)
     if stored_hash is None:
         add(rid, "fingerprint-recompute", BLOCKING, "executed node is missing config_hash")
     elif stored_hash.lower() != expected_hash:
         add(rid, "fingerprint-recompute", BLOCKING,
             f"config_hash {stored_hash} != recomputed {expected_hash} (config bytes drifted)")
     stored_fp = _hexstr(node.get("fingerprint"))
-    expected_fp = _fingerprint(rec.config_bytes, sha, patch_bytes)
+    expected_fp = files.fingerprint(config, sha, patch_path)
     if stored_fp is None:
         add(rid, "fingerprint-recompute", BLOCKING, "executed node is missing fingerprint")
     elif stored_fp.lower() != expected_fp:
@@ -793,7 +816,11 @@ def _check_execution(rec: _NodeRec, git: _Git, files: FileSnapshot, add):
 # --------------------------------------------------------------------------
 # Comparison checks
 # --------------------------------------------------------------------------
-def _check_comparisons(nodes_by_id, kinds, comparisons, add):
+def _check_comparisons(nodes_by_id, kinds, comparisons, invalid_nodes, add):
+    def config_for(nid):
+        rec = nodes_by_id.get(nid)
+        return rec.config if rec is not None and rec.config_ok else {}
+
     for cid, data in comparisons.items():
         node_set = data.get("nodes")
         if not isinstance(node_set, list):
@@ -820,7 +847,10 @@ def _check_comparisons(nodes_by_id, kinds, comparisons, add):
             else:
                 compared.add(nid)
 
-        sample_ids: list[str] = []
+        seen: set[str] = set()
+        replicate_keys: set[tuple[str, int]] = set()
+        populated_groups = 0
+
         for key, ids in sample.items():
             if not isinstance(key, str) or key not in compared:
                 add(cid, "sample-membership", BLOCKING,
@@ -829,6 +859,7 @@ def _check_comparisons(nodes_by_id, kinds, comparisons, add):
                 add(cid, "sample-membership", BLOCKING,
                     f"sample[{key!r}] must be a list of node ids")
                 continue
+            usable_group = False
             for nid in ids:
                 if not isinstance(nid, str) or nid not in nodes_by_id:
                     add(cid, "dangling-ref", BLOCKING, f"sample id {nid!r} does not exist")
@@ -836,36 +867,68 @@ def _check_comparisons(nodes_by_id, kinds, comparisons, add):
                 if nid not in compared:
                     add(cid, "sample-membership", BLOCKING,
                         f"sample id {nid!r} does not belong to the compared node set")
-                sample_ids.append(nid)
+                    continue
+                if nid in seen:
+                    add(cid, "sample-membership", BLOCKING, f"sample id {nid!r} is counted more than once")
+                    continue
+                seen.add(nid)
+                if claim != "confirmed":
+                    continue
+                rec = nodes_by_id[nid]
+                primary = rec.config.get("primary_metric")
+                metrics = rec.node.get("metrics")
+                name = primary.get("name") if isinstance(primary, dict) else None
+                value = metrics.get(name) if isinstance(metrics, dict) and isinstance(name, str) else None
+                if (nid in invalid_nodes or rec.status not in {"done", "pruned"}
+                        or not finite_readout(value)):
+                    add(cid, "confirmed-sample", BLOCKING,
+                        f"sample id {nid!r} needs a valid successful execution and a finite Primary Metric")
+                    continue
+                usable_group = True
+                replicate = init_replicate_key(nid, kinds, config_for)
+                if replicate is not None:
+                    replicate_keys.add(replicate)
+            populated_groups += usable_group
 
         if claim == "confirmed":
-            replicates = [
-                nid for nid in sample_ids
-                if _independent_replicate(nodes_by_id.get(nid), kinds)
-            ]
-            if len(replicates) < 2:
+            if populated_groups < 2:
+                add(cid, "confirmed-sample", BLOCKING, "claim confirmed needs at least two populated sample groups")
+            if len(replicate_keys) < 2:
                 add(cid, "confirmed-replicates", BLOCKING,
-                    f"claim confirmed needs >=2 independent replicates in sample; found {len(replicates)}")
+                    f"claim confirmed needs >=2 independent init replicates in sample; found {len(replicate_keys)}")
 
 
-def _independent_replicate(rec: _NodeRec | None, kinds: dict) -> bool:
-    """Replication-kind node with seed_semantics init (derived, never stored).
+def finite_readout(value) -> bool:
+    return type(value) is int or type(value) is float and math.isfinite(value)
 
-    subset/split yield variants, not replicates; deterministic re-runs are
-    identical (range 0) — none of them ever counts as an independent replicate.
-    """
-    if rec is None or not rec.node_ok or not rec.config_ok:
-        return False
-    if kinds.get(rec.id) != "replication":
-        return False
-    hyperparams = rec.config.get("hyperparams")
-    return isinstance(hyperparams, dict) and hyperparams.get("seed_semantics") == "init"
+
+def init_replicate_key(nid: str, kinds: dict, config_for) -> tuple[str, int] | None:
+    """Independent initialization identity within a replication family."""
+    if kinds.get(nid) != "replication":
+        return None
+    config = config_for(nid)
+    hyperparams, seed = config.get("hyperparams"), config.get("seed")
+    if not isinstance(hyperparams, dict) or hyperparams.get("seed_semantics") != "init" or not _is_int(seed):
+        return None
+    family = nid
+    visited = set()
+    while kinds.get(family) == "replication":
+        if family in visited:
+            return None
+        visited.add(family)
+        parents = config_for(family).get("parents")
+        if not isinstance(parents, list) or len(parents) != 1 or not isinstance(parents[0], str):
+            return None
+        family = parents[0]
+        if config_for(family).get("seed") == seed:
+            return None
+    return family, seed
 
 
 # --------------------------------------------------------------------------
 # Decision checks
 # --------------------------------------------------------------------------
-def _check_decisions(nodes, nodes_by_id, comparisons, decisions, add):
+def _check_decisions(nodes, nodes_by_id, comparisons, decisions, blocked, add):
     executed_refs: dict[str, int] = {}
     for rec in nodes.values():
         if rec.node_ok and rec.status in _EXECUTED:
@@ -903,7 +966,7 @@ def _check_decisions(nodes, nodes_by_id, comparisons, decisions, add):
             comparison = comparisons.get(ref)
             if comparison is None:
                 add(did, "dangling-ref", BLOCKING, f"evidence ref {ref!r} does not resolve")
-            elif comparison.get("claim") == "confirmed":
+            elif comparison.get("claim") == "confirmed" and ref not in blocked:
                 confirmed = True
         if action in {"prune", "merge"}:
             override = data.get("override")
@@ -1050,12 +1113,12 @@ def _check_collisions(nodes, files, add):
             patch_name = code_ref["patch"]
         patch_path = rec.path / patch_name
         try:
-            patch_bytes = files.read_bytes(patch_path)
+            files.read_bytes(patch_path)
         except FileNotFoundError:
-            patch_bytes = b""
+            patch_path = None
         except OSError:
             continue
-        fp = _fingerprint(rec.config_bytes, sha, patch_bytes)
+        fp = files.fingerprint(rec.path / "config.yaml", sha, patch_path)
         groups.setdefault(fp, []).append(rec)
     for fp, group in groups.items():
         if len(group) < 2:

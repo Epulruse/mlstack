@@ -266,6 +266,9 @@ class FixtureViewerTests(_ViewerTestCase):
         async with app.run_test(size=SIZE) as pilot:
             await pilot.pause()
             await pilot.press("r")
+            async with asyncio.timeout(4):
+                while app.refresh_ms is None:
+                    await pilot.pause(0.05)
             await pilot.pause()
             banner = static_text(app, "#findings")
             self.assertIn("refresh", banner)
@@ -274,16 +277,63 @@ class FixtureViewerTests(_ViewerTestCase):
             # prove the re-scan really re-reads the authority: edit the TEMP COPY
             # (test-owned write, never the fixture), then refresh again.
             node_yaml = self.root / "experiments" / "n001-baseline-ridge" / "node.yaml"
-            node_yaml.write_text(
-                node_yaml.read_text(encoding="utf-8").replace(
-                    "Baseline: frozen features + ridge, family-isolated holdout",
-                    "REFRESHED-TITLE-XYZ"),
-                encoding="utf-8")
+            original = node_yaml.read_bytes()
+            self.addCleanup(node_yaml.write_bytes, original)
+            node_yaml.write_bytes(re.sub(rb"(?m)^title: [^\r\n]+", b"title: REFRESHED-TITLE-XYZ", original, count=1))
             self._snap = snapshot(self.root)  # the test wrote, not the app
             app.select_node("n001-baseline-ridge")
             await pilot.press("r")
+            async with asyncio.timeout(4):
+                while "REFRESHED-TITLE-XYZ" not in static_text(app, "#detail"):
+                    await pilot.pause(0.05)
             await pilot.pause()
             self.assertIn("REFRESHED-TITLE-XYZ", static_text(app, "#detail"))
+
+    async def test_slow_refresh_keeps_the_tree_interactive_and_discards_older_scans(self):
+        started, release = threading.Event(), threading.Event()
+        real_scan_store = viewer.scan_store
+        calls = []
+
+        def slow_scan_store(*args):
+            store = real_scan_store(*args)
+            calls.append(store)
+            if len(calls) == 1:
+                started.set()
+                if not release.wait(5):
+                    raise RuntimeError("test did not release the refresh")
+            return store
+
+        nid = "n001-baseline-ridge"
+        path = self.root / "experiments" / nid / "node.yaml"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        with mock.patch.object(viewer, "scan", return_value=[]):
+            app = viewer.ViewerApp(self.root, lang="en")
+            async with app.run_test(size=SIZE) as pilot:
+                first = app.store
+                with mock.patch.object(viewer, "scan_store", side_effect=slow_scan_store):
+                    try:
+                        await pilot.press("r")
+                        self.assertTrue(await asyncio.to_thread(started.wait, 1))
+                        self.assertFalse(release.is_set())
+                        self.assertTrue(app.store is first)
+                        self.assertIn("Refreshing store", static_text(app, "#findings"))
+                        await pilot.press("v")
+                        self.assertIsInstance(app.screen, viewer.LookupScreen)
+                        self.assertIn("Refreshing store", static_text(app, "#lookup-detail"))
+                        path.write_bytes(re.sub(rb"(?m)^title: [^\r\n]+", b"title: NEWEST", original, count=1))
+                        self._snap = snapshot(self.root)
+                        app.action_refresh()
+                    finally:
+                        release.set()
+                    async with asyncio.timeout(4):
+                        while app.checking:
+                            await pilot.pause(0.05)
+                    self.assertEqual(len(calls), 2)
+                    self.assertIs(app.store, calls[-1])
+                    self.assertIn("NEWEST", app.store.nodes[nid].title)
+                    await pilot.press("escape")
+                    self.assertIn("NEWEST", static_text(app, "#detail"))
 
     async def test_find_hidden_node_and_show_recorded_reason(self):
         nid = "n012-noise-augment"
@@ -333,6 +383,9 @@ class FixtureViewerTests(_ViewerTestCase):
                     await pilot.press("r")
                     node_file.write_text(old.replace("Baseline: frozen features + ridge, family-isolated holdout", "NEWEST"), encoding="utf-8")
                     await pilot.press("r")
+                    async with asyncio.timeout(4):
+                        while "NEWEST" not in static_text(app, "#detail"):
+                            await pilot.pause(0.05)
                     self.assertIn("NEWEST", static_text(app, "#detail"))
                     await pilot.press("v")
                     self.assertIsInstance(app.screen, viewer.LookupScreen)

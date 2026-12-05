@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "mlstack",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Experiment Tree ML research workflow: an experiment lineage DAG steered by the human at Branch Decision Points, with a thin execution contract, write-time validator, and read-only TUI viewer.",
   "author": {
     "name": "Epulruse"

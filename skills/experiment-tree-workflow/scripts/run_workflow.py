@@ -16,11 +16,13 @@ from hashlib import file_digest, sha256
 from pathlib import Path
 
 if __package__:
-    from .validate import BLOCKING, FileSnapshot, _fingerprint, external_temp, scan
+    from .validate import (BLOCKING, FileSnapshot, _COMPONENT_KINDS, _IDENTITY_KINDS,
+                           _fingerprint, _registry_id, external_temp, scan)
     from .run_receipts import (MAX_RECEIPT, artifact_path, node_view, read_published,
                                receipt_path, terminal_receipt)
 else:
-    from validate import BLOCKING, FileSnapshot, _fingerprint, external_temp, scan
+    from validate import (BLOCKING, FileSnapshot, _COMPONENT_KINDS, _IDENTITY_KINDS,
+                          _fingerprint, _registry_id, external_temp, scan)
     from run_receipts import (MAX_RECEIPT, artifact_path, node_view, read_published,
                               receipt_path, terminal_receipt)
 
@@ -219,6 +221,49 @@ def contract_paths(root, config, files):
     return entrypoint
 
 
+def verify_dataset(root, settings, *, all_data=False, required=False):
+    data = settings.get("data")
+    if not isinstance(data, dict):
+        raise WorkflowError("config.data must be a mapping")
+    dataset = data.get("dataset")
+    if dataset is None and not required:
+        return None
+    if not isinstance(dataset, str) or not dataset.strip() or any(char in dataset for char in "/\\:"):
+        raise WorkflowError("config.data.dataset must name a Dataset Version")
+    manifest = record(FileSnapshot(), local_path(root, f"datasets/{dataset}.yaml"))
+    components = manifest.get("components")
+    if _registry_id(dataset, manifest) != dataset or not isinstance(components, list):
+        raise WorkflowError(f"{dataset}: invalid Dataset Version manifest")
+
+    verified, skipped = [], []
+    for component in components:
+        if not isinstance(component, dict):
+            raise WorkflowError(f"{dataset}: expected a component mapping")
+        path, kind = component.get("path"), component.get("kind")
+        if not isinstance(path, str) or not path.strip() or not isinstance(kind, str) or kind not in _COMPONENT_KINDS:
+            raise WorkflowError(f"{dataset}: each component needs a path and a valid kind")
+        if not all_data and kind not in _IDENTITY_KINDS:
+            skipped.append(path)
+            continue
+        expected = component.get("sha256")
+        if not isinstance(expected, str) or not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
+            raise WorkflowError(f"{dataset}: {path}: expected a 64-digit SHA256 pin")
+        if ":" in path:
+            raise WorkflowError(f"{dataset}: {path}: expected a project-relative file path")
+        try:
+            target = local_path(root, path)
+            if not target.is_file():
+                raise WorkflowError("expected a regular file")
+            with target.open("rb") as stream:
+                actual = file_digest(stream, "sha256").hexdigest()
+        except (OSError, ValueError, WorkflowError) as exc:
+            raise WorkflowError(f"{dataset}: {path}: cannot verify component: {exc}") from exc
+        if actual != expected.lower():
+            raise WorkflowError(f"{dataset}: {path}: SHA256 mismatch; restore the registered bytes or register a new Dataset Version")
+        verified.append(path)
+    return {"dataset": dataset, "verified": verified, "skipped": skipped}
+
+
 def launch_contract(root, python, entrypoint, config, out, timeout, *, preflight=False):
     result = {"exit_code": None, "failure": None}
     output = out.relative_to(root) if out.is_relative_to(root) else out
@@ -292,6 +337,12 @@ def preview(root, python, entrypoint, config, timeout, *, preflight=False):
 
 
 def doctor(root, args):
+    if args.verify_data is not None:
+        config = local_path(root, args.verify_data)
+        print_json(verify_dataset(root, record(FileSnapshot(), config), all_data=args.all_data, required=True))
+        return 0
+    if args.all_data:
+        raise WorkflowError("doctor --all-data requires --verify-data")
     config = local_path(root, args.preflight if args.preflight is not None else args.smoke)
     entrypoint = contract_paths(root, config, FileSnapshot())
     result = preview(root, interpreter(root, args.python), entrypoint, config, args.timeout,
@@ -389,7 +440,7 @@ def authorize_run(root, node_id):
             if not isinstance(override, str) or not override.strip() or nodes[parent].get("decision") == decision_id:
                 raise WorkflowError(f"failed Gate on {parent}; return to a Branch Decision Point")
     return (decision_id, config, contract_paths(root, config, files), files.read_bytes(config),
-            settings.get("receipt_artifacts", []), settings.get("preflight", False))
+            settings)
 
 
 def artifact_checksums(out, names):
@@ -432,11 +483,14 @@ def run(root, args):
             with admission_lock(admission):
                 if out.exists() or sealed.exists():
                     raise WorkflowError("run output or sealed receipt already exists; use resume, never rerun this node")
-                decision, config, entrypoint, config_bytes, artifacts, use_preflight = authorize_run(root, node_id)
+                decision, config, entrypoint, config_bytes, settings = authorize_run(root, node_id)
+                artifacts = settings.get("receipt_artifacts", [])
+                use_preflight = settings.get("preflight", False)
                 inputs = decision, config_bytes
                 if checked_inputs is not None and inputs != checked_inputs:
                     raise WorkflowError("Decision or Frozen Config changed during execution preflight")
                 if not use_preflight or checked_inputs is not None:
+                    verify_dataset(root, settings, all_data=args.all_data, required=args.all_data)
                     anchor, patch = snapshot(root)
                     if config.read_bytes() != config_bytes:
                         raise WorkflowError("Frozen Config changed during execution preflight")
@@ -646,10 +700,11 @@ def timeout_seconds(value):
 
 
 def add_commands(subparsers):
-    smoke = subparsers.add_parser("doctor", help="preflight or smoke-test a trusted contract outside the Experiment Tree")
+    smoke = subparsers.add_parser("doctor", help="check data pins or test a trusted contract outside the Experiment Tree")
     mode = smoke.add_mutually_exclusive_group(required=True)
     mode.add_argument("--preflight", metavar="CONFIG", help="check setup without fitting")
     mode.add_argument("--smoke", metavar="CONFIG", help="run a cheap test config end to end")
+    mode.add_argument("--verify-data", metavar="CONFIG", help="verify its Dataset Version without running the entrypoint")
     smoke.add_argument("--timeout", type=timeout_seconds, default=PREFLIGHT_TIMEOUT)
     execute = subparsers.add_parser("run", help="execute an approved running node and record a local receipt")
     execute.add_argument("node")
@@ -658,6 +713,7 @@ def add_commands(subparsers):
                          help="seconds for an opted-in preflight (default: 30)")
     for parser in (smoke, execute):
         parser.add_argument("--python", help="project interpreter (default: .venv, then current Python)")
+        parser.add_argument("--all-data", action="store_true", help="verify all registered dataset components, including large files")
     recovery = subparsers.add_parser("resume", help="inspect receipts; never execute or write records")
     recovery.add_argument("node", nargs="?")
     recovery.add_argument("--json", action="store_true")
