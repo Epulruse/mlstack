@@ -350,16 +350,21 @@ class BuildTests(unittest.TestCase):
         self.assertIn("Never silently substitute", body)
 
     def test_orientation_is_progressive_and_init_offers_it(self):
-        orientation = (ROOT / "skills" / "workflow-orientation" / "SKILL.md").read_text(encoding="utf-8")
-        positions = [orientation.index(marker) for marker in (
-            "## The teaching contract", "## Disclosure order", "### 1. The one-minute picture",
-            "### 2. One experiment as a story", "### 3. Terms when they become useful",
-            "## Finish well")]
-        self.assertEqual(positions, sorted(positions))
-        self.assertIn("natural language", _frontmatter(ROOT / "skills" / "workflow-orientation" / "SKILL.md")["description"])
+        orientation_path = ROOT / "skills" / "workflow-orientation" / "SKILL.md"
+        orientation = orientation_path.read_text(encoding="utf-8")
+        # Grounded in live docs rather than hardcoding current protocol mechanics.
+        self.assertIn("protocols/workflow.md", orientation)
+        self.assertIn("GLOSSARY.md", orientation)
+        self.assertIn("Disclose progressively", orientation)
+        self.assertIn("Explanation only", orientation)
+        self.assertIn("natural language", _frontmatter(orientation_path)["description"])
         init_body = (ROOT / "skills" / "mlstack-init" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("workflow-orientation", init_body)
         self.assertIn("do not dump the explanation", init_body)
+        # Keep English skill templates free of hardcoded non-English phrasing.
+        cjk_re = re.compile(r"[\u4e00-\u9fff]")
+        self.assertIsNone(cjk_re.search(orientation))
+        self.assertIsNone(cjk_re.search(init_body))
         self.assertIn("## Synthesis (driving agent fills)",
                       (ROOT / "skills" / "multi-model-consult" / "scripts"
                        / "consult.py").read_text(encoding="utf-8"))
