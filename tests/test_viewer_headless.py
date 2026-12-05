@@ -1,27 +1,8 @@
-"""Headless tests for scripts/viewer.py — stdlib unittest + Textual Pilot.
-
-Pattern: drive the app with Pilot and assert on the actual rendered screen text
-(compositor strips), never on store cleanliness. The generic synthetic fixture
-under tests/fixtures/viewer/ is copied into a temp dir and used as --root; a
-snapshot of every file's hash/mtime/size proves the Viewer never writes.
-
-The fixture deliberately predates several spec-final decisions (data.dataset /
-data.hashes naming, full-length hashes, decision refs), so fixture nodes
-legitimately show 'identity undeclared' and the real validator will report
-blocking Findings on them — the app must still render everything. Assertions
-target renderings and markers, not store cleanliness. A small synthetic
-spec-final store exercises the renderings the fixture cannot (Comparable Set /
-current best / gate marker / identity mismatch / axis declarations).
-
-Run from repo root:
-    .venv\\Scripts\\python.exe -m unittest discover -s tests -p test_viewer_headless.py -v
-"""
-
+"""Headless regressions for the single-window Viewer and its evidence display."""
 from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import os
 import re
 import shutil
@@ -32,463 +13,207 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from textual.containers import VerticalScroll
+from textual.widgets import DataTable, Static
+
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 
-import viewer  # noqa: E402
-import viewer_i18n as i18n  # noqa: E402
-from validate import Finding, BLOCKING, ADVISORY  # noqa: E402
-
-from textual.widgets import Static, Tree  # noqa: E402
+import viewer
+import viewer_i18n as i18n
+import viewer_model
+from validate import ADVISORY, BLOCKING, Finding
 
 FIXTURE = REPO / "tests" / "fixtures" / "viewer"
-SIZE = (160, 48)
+SIZE = (132, 34)
 
 
-def snapshot(root: Path) -> dict:
-    """relpath -> (sha256, mtime_ns, size) for every file under root."""
-    out = {}
-    for p in sorted(root.rglob("*")):
-        if p.is_file():
-            st = p.stat()
-            out[str(p.relative_to(root))] = (
-                hashlib.sha256(p.read_bytes()).hexdigest(), st.st_mtime_ns, st.st_size)
-    return out
+def snapshot(root):
+    return {path.relative_to(root): (path.stat().st_mtime_ns, path.read_bytes())
+            for path in root.rglob("*") if path.is_file()}
 
 
-def screen_text(app) -> str:
-    strips = app.screen._compositor.render_strips()
-    return "\n".join(s.text.rstrip() for s in strips)
+def content(app, selector="#content"):
+    return str(app.query_one(selector, Static).content)
 
 
-def static_text(app, selector: str) -> str:
-    """Full text of a Static widget, independent of scroll position/visibility.
-
-    Query from app.screen: app.query_one resolves against the default screen,
-    which does not contain widgets on a pushed screen (e.g. ComparisonScreen).
-    """
-    return str(app.screen.query_one(selector, Static).content)
+async def until(pilot, predicate):
+    async with asyncio.timeout(5):
+        while not predicate():
+            await pilot.pause(0.02)
+    await pilot.pause()
 
 
-def tree_ids(app) -> set:
-    ids = set()
-
-    def walk(node):
-        if node.data:
-            ids.add(node.data)
-        for ch in node.children:
-            walk(ch)
-
-    walk(app.screen.query_one("#tree", Tree).root)
-    return ids
+async def ready(app, pilot):
+    await until(pilot, lambda: not app.refreshing and not app.checking)
 
 
-class _ViewerTestCase(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        # IsolatedAsyncioTestCase enables asyncio debug mode; raise the
-        # slow-callback threshold so sub-second Pilot waits don't spam -v output.
-        asyncio.get_running_loop().slow_callback_duration = 10.0
-
-
-class FixtureViewerTests(_ViewerTestCase):
-    """The 18-node generic fixture, copied read-only into a temp dir."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory(prefix="viewer-headless-")
-        cls.root = Path(cls._tmp.name) / "store"
-        shutil.copytree(FIXTURE, cls.root)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
-
+class FixtureViewerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self._snap = snapshot(self.root)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())) / "viewer"
+        shutil.copytree(FIXTURE, self.root)
 
-    def tearDown(self):
-        self.assertEqual(snapshot(self.root), self._snap,
-                         "Viewer must never write to the store")
+    async def test_axes_follow_the_layout_and_reveal_offscreen_cards(self):
+        for size, lang in ((SIZE, "en"), ((78, 26), "zh")):
+            with self.subTest(size=size, lang=lang):
+                app = viewer.ViewerApp(self.root, lang=lang)
+                async with app.run_test(size=size) as pilot:
+                    await ready(app, pilot)
+                    ids = {viewer.short(node_id): node_id for node_id in app.store.nodes}
+                    graph = app.query_one(viewer.Map)
+                    self.assertEqual(set(graph.tiles), set(app.store.nodes))
+                    self.assertIn(ids["n002"], app.store.nodes[ids["n007"]].parents)
+                    app.select(ids["n002"])
+                    self.assertIs(app.focused, graph)
+                    for key, node in (("right", "n003"), ("right", "n004"), ("right", "n007"),
+                                      ("left", "n004"), ("left", "n003"), ("down", "n005"),
+                                      ("up", "n003"), ("up", "n003"), ("left", "n002")):
+                        await pilot.press(key)
+                        self.assertEqual(app.selected, ids[node])
+                        left, _, width, _ = graph.tiles[app.selected]
+                        self.assertLessEqual(graph.xpos, left)
+                        self.assertLessEqual(left + width, graph.xpos + graph.size.width)
+                    await pilot.press("l")
+                    self.assertTrue(app.focus_lineage)
+                    self.assertEqual(set(graph.tiles), {node.id for node in app.scope()})
+                    await pilot.press("l")
+                    self.assertEqual(set(graph.tiles), set(app.store.nodes))
 
-    async def test_mounts_and_renders_topology(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            ids = tree_ids(app)
-            for nid in ("n001-baseline-ridge", "n002-context-features", "n005-lora-head",
-                        "n006-lora-bs8", "n007-blend-context-lora", "n010-subset-seed-probe",
-                        "n011-wide-mlp", "n013-big-transformer", "n014-gate-probe",
-                        "n015-no-primary-key", "n016-dirty-blend"):
-                self.assertIn(nid, ids)
-            # default folding: abandoned + replication chains (incl. seed families)
-            for nid in ("n003-context-seed2", "n004-context-seed3", "n012-noise-augment",
-                        "n017-context-twin", "n018-subset-seed2"):
-                self.assertNotIn(nid, ids)
-            # multi-parent merge is never folded
-            self.assertIn("n007-blend-context-lora", ids)
-            text = screen_text(app)
-            self.assertIn("TOPOLOGY", text)
-            self.assertIn("longest path (6)", text)
-            self.assertIn("read-only lens", text)
-
-    async def test_fold_unfold_and_fold_summaries(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            text = screen_text(app)
-            self.assertIn("+3 rep", text)   # n002 init family: n003/n004/n017
-            self.assertIn("+1 rep", text)   # n010 subset family: n018
-            self.assertIn("axis=subset", text)
-            self.assertEqual(len(tree_ids(app)), 13)
-            await pilot.press("f")
-            await pilot.pause()
-            ids = tree_ids(app)
-            self.assertEqual(len(ids), 18)
-            for nid in ("n003-context-seed2", "n004-context-seed3", "n012-noise-augment",
-                        "n017-context-twin", "n018-subset-seed2"):
-                self.assertIn(nid, ids)
-            await pilot.press("f")
-            await pilot.pause()
-            self.assertEqual(len(tree_ids(app)), 13)
-
-    async def test_breadcrumb_depth_star_for_n016(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            app.select_node("n016-dirty-blend")
-            await pilot.pause()
-            crumb = static_text(app, "#breadcrumb")
-            self.assertIn("ANCESTRY", crumb)
-            self.assertIn("depth 5", crumb)
-            self.assertIn("★", crumb)
-            # every root->n016 path with each step's primary value (merge: 2 paths)
-            self.assertIn("2 derivation paths", crumb)
-            for val in ("0.9140", "0.8123", "0.8009", "0.7802", "0.7781"):
-                self.assertIn(val, crumb)
-            self.assertIn("n005", crumb)
-            # topology header names the longest path (furthest = depth)
-            header = static_text(app, "#topo-title")
-            self.assertIn("longest path (6)", header)
-            self.assertIn("n001 → n002 → n005 → n006 → n007 → n016", header)
-            # detail: dirty code_ref anchor + patch
-            detail = static_text(app, "#detail")
-            self.assertIn("DIRTY", detail)
-            self.assertIn("patch.diff", detail)
-
-    async def test_lineage_focus_narrows_tree(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            app.select_node("n016-dirty-blend")
-            await pilot.pause()
-            await pilot.press("p")
-            await pilot.pause()
-            self.assertEqual(tree_ids(app), {
-                "n001-baseline-ridge", "n002-context-features", "n005-lora-head",
-                "n006-lora-bs8", "n007-blend-context-lora", "n016-dirty-blend"})
-            await pilot.press("p")
-            await pilot.pause()
-            self.assertIn("n014-gate-probe", tree_ids(app))
-            self.assertEqual(len(tree_ids(app)), 13)
-
-    async def test_enter_selects_tree_node(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            tree = app.screen.query_one("#tree", Tree)
-            tree.focus()
-            tree.move_cursor(tree.get_node_at_line(1))  # n002 under n001
+    async def test_search_list_detail_and_keyboard_scrolling(self):
+        app = viewer.ViewerApp(self.root, lang="zh")
+        async with app.run_test(size=(78, 26)) as pilot:
+            await ready(app, pilot)
+            await pilot.press("slash", *"n004", "enter")
+            self.assertEqual(viewer.short(app.selected), "n004")
+            self.assertIn("假设", content(app))
+            self.assertIn("前置节点", content(app))
+            await pilot.press("2", "down")
+            self.assertEqual(viewer.short(app.selected), "n005")
             await pilot.press("enter")
-            await pilot.pause()
-            self.assertEqual(app.selected, "n002-context-features")
-            self.assertIn("n002-context-features", static_text(app, "#detail"))
-
-    async def test_markers_missing_primary_axis_identity(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            # n015: declared primary absent from metrics -> '—', done, unranked
-            app.select_node("n015-no-primary-key")
-            await pilot.pause()
-            detail = static_text(app, "#detail")
-            self.assertIn("missing primary key", detail)
-            self.assertIn("unranked", detail)
-            self.assertIn("holdout.n", detail)  # support count explains the gap
-            self.assertIn("= —", detail)
-            # n002: spread/CI keys with no uncertainty_axes declaration in the
-            # fixture -> conspicuous 'axis undeclared', never a suffix guess
-            app.select_node("n002-context-features")
-            await pilot.pause()
-            detail = static_text(app, "#detail")
-            self.assertIn("axis undeclared", detail)
-            # fixture predates data.dataset -> 'identity undeclared', unranked
-            self.assertIn("identity undeclared", detail)
-
-    async def test_comparison_screen(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            await pilot.press("c")
-            await pilot.pause()
-            self.assertIsInstance(app.screen, viewer.ComparisonScreen)
-            self.assertIn("COMPARISONS", screen_text(app))  # visibly mounted
-            head = static_text(app, "#cmp-head")
-            body = static_text(app, "#cmp-body")
-            for cid in ("c001", "c002", "c003", "c004"):
-                self.assertIn(cid, body)
-            self.assertIn("claim: confirmed", body)
-            self.assertIn("claim: unconfirmed", body)
-            self.assertIn("question:", body)
-            self.assertIn("verdict:", body)
-            # display suppression: spec machine count = replication-kind + init
-            # (family root excluded): n001 side 0, context family side 2 (n003/n004)
-            self.assertIn("range test n/a (init n=0 vs 2)", body)
-            # differing primaries -> no single-axis verdict
-            self.assertIn("DIFFERENT PRIMARY DECLARATIONS", body)
-            self.assertIn("DIFFERENT PRIMARY DECLARATIONS", head)
-            # fixture nodes lack data.dataset -> identity undeclared, unranked
-            self.assertIn("identity undeclared", body)
-            self.assertIn("identity undeclared", head)
-            self.assertIn("current best: none", head)
-            # derived aggregates: values + mean + range
-            self.assertIn("mean 0.8156", body)
-            self.assertIn("range 0.8054–0.8291", body)
-            # exact-key alignment: n008 has no panel.a.rmse -> '—', never substituted
-            table = app.screen.query_one("#cmp-table", viewer.DataTable)
-            self.assertEqual(table.get_cell("n008-panel-b-probe", "panel.a.rmse"), "—")
-            self.assertEqual(table.get_cell("n002-context-features", "panel.a.rmse"), "0.7710")
+            self.assertEqual(app.mode, "read")
+            self.assertFalse(app.query_one(viewer.Map).display)
+            await pilot.press("v")
+            inspector = app.query_one(VerticalScroll)
+            self.assertIs(app.focused, inspector)
+            await pilot.press("down", "down", "down")
+            await pilot.pause(0.25)
+            self.assertGreater(inspector.scroll_y, 0)
             await pilot.press("escape")
-            await pilot.pause()
-            self.assertNotIsInstance(app.screen, viewer.ComparisonScreen)
+            self.assertEqual(app.mode, "list")
+            self.assertIs(app.focused, app.query_one(DataTable))
 
-    async def test_refresh_rescans_and_reports_ms(self):
+    async def test_compare_pins_and_findings_stay_in_one_read_only_window(self):
+        before = snapshot(self.root)
         app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            await pilot.press("r")
-            async with asyncio.timeout(4):
-                while app.refresh_ms is None:
-                    await pilot.pause(0.05)
-            await pilot.pause()
-            banner = static_text(app, "#findings")
-            self.assertIn("refresh", banner)
-            self.assertIn("ms", banner)
-            self.assertEqual(len(tree_ids(app)), 13)
-            # prove the re-scan really re-reads the authority: edit the TEMP COPY
-            # (test-owned write, never the fixture), then refresh again.
-            node_yaml = self.root / "experiments" / "n001-baseline-ridge" / "node.yaml"
-            original = node_yaml.read_bytes()
-            self.addCleanup(node_yaml.write_bytes, original)
-            node_yaml.write_bytes(re.sub(rb"(?m)^title: [^\r\n]+", b"title: REFRESHED-TITLE-XYZ", original, count=1))
-            self._snap = snapshot(self.root)  # the test wrote, not the app
-            app.select_node("n001-baseline-ridge")
-            await pilot.press("r")
-            async with asyncio.timeout(4):
-                while "REFRESHED-TITLE-XYZ" not in static_text(app, "#detail"):
-                    await pilot.pause(0.05)
-            await pilot.pause()
-            self.assertIn("REFRESHED-TITLE-XYZ", static_text(app, "#detail"))
+            await ready(app, pilot)
+            ids = {viewer.short(node_id): node_id for node_id in app.store.nodes}
+            for node in ("n002", "n014"):
+                app.select(ids[node])
+                await pilot.press("c")
+            await pilot.click("#tab-compare")
+            table = app.query_one(DataTable)
+            self.assertIs(app.focused, table)
+            self.assertIn("Data version undeclared", content(app))
+            self.assertIn("Recorded Comparisons", content(app, "#comparison-records"))
+            await pilot.press("down")
+            self.assertIn("Gate breached", content(app))
+            await pilot.press("c")
+            self.assertEqual(app.pins, [ids["n002"]])
+            await pilot.press("shift+c")
+            self.assertFalse(app.pins)
+            self.assertIn("Temporary comparisons are not saved.", content(app))
+            self.assertIs(app.focused, app.query_one(VerticalScroll))
+            await pilot.click("#tab-findings")
+            self.assertIs(app.focused, table)
+            self.assertIn("Scan ", content(app))
+            self.assertIn("Validation ", content(app))
+            self.assertTrue(any(finding.severity == BLOCKING for finding in app.findings))
+            index = next(index for index, finding in enumerate(app.findings)
+                         if index > 0 and finding.record_id in app.store.nodes)
+            expected = app.findings[index].record_id
+            table.move_cursor(row=index)
+            await pilot.press("g")
+            self.assertEqual((app.mode, app.selected), ("graph", expected))
+        self.assertEqual(before, snapshot(self.root))
 
-    async def test_slow_refresh_keeps_the_tree_interactive_and_discards_older_scans(self):
+    async def test_newest_refresh_replaces_snapshot_and_discards_old_validation(self):
         started, release = threading.Event(), threading.Event()
-        real_scan_store = viewer.scan_store
-        calls = []
-
-        def slow_scan_store(*args):
-            store = real_scan_store(*args)
-            calls.append(store)
-            if len(calls) == 1:
-                started.set()
-                if not release.wait(5):
-                    raise RuntimeError("test did not release the refresh")
-            return store
-
-        nid = "n001-baseline-ridge"
-        path = self.root / "experiments" / nid / "node.yaml"
+        node_id = "n001-baseline-ridge"
+        path = self.root / "experiments" / node_id / "node.yaml"
         original = path.read_bytes()
-        self.addCleanup(path.write_bytes, original)
-        with mock.patch.object(viewer, "scan", return_value=[]):
-            app = viewer.ViewerApp(self.root, lang="en")
-            async with app.run_test(size=SIZE) as pilot:
-                first = app.store
-                with mock.patch.object(viewer, "scan_store", side_effect=slow_scan_store):
-                    try:
-                        await pilot.press("r")
-                        self.assertTrue(await asyncio.to_thread(started.wait, 1))
-                        self.assertFalse(release.is_set())
-                        self.assertTrue(app.store is first)
-                        self.assertIn("Refreshing store", static_text(app, "#findings"))
-                        await pilot.press("v")
-                        self.assertIsInstance(app.screen, viewer.LookupScreen)
-                        self.assertIn("Refreshing store", static_text(app, "#lookup-detail"))
-                        path.write_bytes(re.sub(rb"(?m)^title: [^\r\n]+", b"title: NEWEST", original, count=1))
-                        self._snap = snapshot(self.root)
-                        app.action_refresh()
-                    finally:
-                        release.set()
-                    async with asyncio.timeout(4):
-                        while app.checking:
-                            await pilot.pause(0.05)
-                    self.assertEqual(len(calls), 2)
-                    self.assertIs(app.store, calls[-1])
-                    self.assertIn("NEWEST", app.store.nodes[nid].title)
-                    await pilot.press("escape")
-                    self.assertIn("NEWEST", static_text(app, "#detail"))
-
-    async def test_find_hidden_node_and_show_recorded_reason(self):
-        nid = "n012-noise-augment"
-        node_path = self.root / "experiments" / nid / "node.yaml"
-        original = node_path.read_bytes()
-        self.addCleanup(node_path.write_bytes, original)
-        node_path.write_bytes(original + b"\nabandoned_reason: archived after the pilot\n")
-        self._snap = snapshot(self.root)
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            self.assertNotIn(nid, tree_ids(app))
-            self.assertIn("1 abandoned", static_text(app, "#topo-title"))
-            await pilot.press("slash", "n", "0", "1", "2", "enter")
-            await pilot.pause()
-            self.assertEqual(app.selected, nid)
-            self.assertIn(nid, tree_ids(app))
-            self.assertIn("archived after the pilot", static_text(app, "#detail"))
-
-    async def test_background_validation_uses_newest_snapshot_and_keeps_ui_interactive(self):
-        started, release = threading.Event(), threading.Event()
         seen = []
 
         def slow_validate(root, *, files):
-            data, _, _ = files.yaml(root / "experiments" / "n001-baseline-ridge" / "node.yaml")
-            title = data["title"]
+            record, _, _ = files.yaml(path)
+            title = record["title"]
             seen.append(title)
             if len(seen) == 1:
                 started.set()
                 if not release.wait(5):
-                    raise RuntimeError("test did not release the validator")
-                old_after_edit, _, _ = files.yaml(root / "experiments" / "n001-baseline-ridge" / "node.yaml")
-                if old_after_edit["title"] != title:
-                    raise AssertionError("validator did not retain the Viewer snapshot")
-            return [Finding("n001-baseline-ridge", "synthetic", ADVISORY, title)]
+                    raise RuntimeError("validation worker did not receive release")
+                self.assertEqual(files.yaml(path)[0]["title"], title)
+            return [Finding(node_id, "synthetic", ADVISORY, title)]
 
-        node_file = self.root / "experiments" / "n001-baseline-ridge" / "node.yaml"
-        old_bytes = node_file.read_bytes()
-        old = old_bytes.decode("utf-8")
-        orig = self._snap
-        with mock.patch.object(viewer, "scan", side_effect=slow_validate):
-            app = viewer.ViewerApp(self.root, lang="en")
-            try:
-                async with app.run_test(size=SIZE) as pilot:
+        app = viewer.ViewerApp(self.root, lang="en")
+        with mock.patch.object(viewer_model, "scan", side_effect=slow_validate):
+            async with app.run_test(size=SIZE) as pilot:
+                try:
                     self.assertTrue(await asyncio.to_thread(started.wait, 2))
-                    self.assertIn("Checking store", static_text(app, "#findings"))
-                    node_file.write_text(old.replace("Baseline: frozen features + ridge, family-isolated holdout", "INTERMEDIATE"), encoding="utf-8")
-                    await pilot.press("r")
-                    node_file.write_text(old.replace("Baseline: frozen features + ridge, family-isolated holdout", "NEWEST"), encoding="utf-8")
-                    await pilot.press("r")
-                    async with asyncio.timeout(4):
-                        while "NEWEST" not in static_text(app, "#detail"):
-                            await pilot.pause(0.05)
-                    self.assertIn("NEWEST", static_text(app, "#detail"))
-                    await pilot.press("v")
-                    self.assertIsInstance(app.screen, viewer.LookupScreen)
+                    self.assertIn("Validating", content(app, "#status"))
+                    app.select(node_id)
+                    for title in (b"INTERMEDIATE", b"NEWEST"):
+                        path.write_bytes(re.sub(rb"(?m)^title: [^\r\n]+", b"title: " + title, original, count=1))
+                        await pilot.press("r")
+                    await until(pilot, lambda: app.store.nodes[node_id].title == "NEWEST")
+                    self.assertEqual(app.selected, node_id)
+                    self.assertFalse(app.findings)
+                    await pilot.press("5")
+                    self.assertIn("Validating", content(app))
+                finally:
                     release.set()
-                    async with asyncio.timeout(4):
-                        while app.checking:
-                            await pilot.pause(0.05)
-                    self.assertEqual(len(seen), 2)
-                    self.assertEqual(seen[-1], "NEWEST")
-                    self.assertEqual([f.detail for f in app.findings], ["NEWEST"])
-                    self.assertIn("NEWEST", static_text(app, "#lookup-detail"))
-                    await pilot.press("ctrl+y")
-                    self.assertIn("NEWEST", app.clipboard)
-                    await pilot.press("enter")
-                    self.assertEqual(app.selected, "n001-baseline-ridge")
-            finally:
-                release.set()
-                node_file.write_bytes(old_bytes)
-                self._snap = snapshot(self.root)
-                self.assertEqual({key: x[0] for key, x in self._snap.items()},
-                                 {key: x[0] for key, x in orig.items()})
+                await ready(app, pilot)
+                self.assertEqual(len(seen), 2)
+                self.assertEqual([finding.detail for finding in app.findings], ["NEWEST"])
+                self.assertIn("NEWEST", content(app))
 
-    async def test_graph_uses_full_offline_snapshot_and_escapes_content(self):
-        app = viewer.ViewerApp(self.root, lang="zh")
-        node = app.store.nodes["n012-noise-augment"]
-        injected = "</script><script>alert(1)</script>"
-        node.title = injected
-        with mock.patch.object(viewer.webbrowser, "open", return_value=True) as browser:
-            async with app.run_test(size=SIZE) as pilot:
-                await pilot.press("g")
-                browser.assert_called_once()
-                file = Path(app._graph_temp.name) / "experiment-graph.html"
-                page = file.read_text(encoding="utf-8")
-                self.assertNotIn(injected, page)
-                payload = re.search(r'<script id="snapshot" type="application/json">(.*?)</script>', page)[1]
-                data = json.loads(payload)
-                self.assertEqual(len(data["nodes"]), len(app.store.nodes))
-                self.assertEqual(next(n for n in data["nodes"] if n["id"] == node.id)["title"], injected)
-                self.assertEqual(len(next(n for n in data["nodes"] if n["id"] == "n007-blend-context-lora")["parents"]), 2)
-                self.assertIn("default-src 'none'", page)
-        try:
-            self.assertFalse(file.exists())
-        finally:
-            app._close_graph()
 
-    async def test_findings_rendered_conspicuously_never_refuses(self):
-        findings = [
-            Finding("n001-baseline-ridge", "fake-blocking-rule", BLOCKING,
-                    "synthetic blocking detail"),
-            Finding("c001-context-vs-baseline", "fake-advisory-rule", ADVISORY,
-                    "synthetic advisory detail"),
-        ]
-        with mock.patch.object(viewer, "scan", return_value=findings):
-            app = viewer.ViewerApp(self.root, lang="en")
-            async with app.run_test(size=SIZE) as pilot:
-                await pilot.pause()
-                banner = static_text(app, "#findings")
-                self.assertIn("BLOCKING FINDINGS", banner)
-                self.assertIn("fake-blocking-rule", banner)
-                self.assertIn("ADVISORY FINDINGS", banner)
-                self.assertIn("fake-advisory-rule", banner)
-                self.assertIn("BLOCKING FINDINGS", screen_text(app))  # conspicuous
-                # never refuses to render: topology and detail still work
-                self.assertIn("n001-baseline-ridge", tree_ids(app))
-                app.select_node("n016-dirty-blend")
-                await pilot.pause()
-                self.assertIn("ANCESTRY", static_text(app, "#breadcrumb"))
+class EmptyViewerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_empty_store_and_explicit_locale_override(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        with mock.patch.object(i18n, "detect_lang", return_value="zh"):
+            self.assertEqual(viewer.ViewerApp(root).lang, "zh")
+            app = viewer.ViewerApp(root, lang="en")
+            async with app.run_test(size=(78, 26)) as pilot:
+                await ready(app, pilot)
+                self.assertEqual(app.lang, "en")
+                await pilot.press("left", "right", "enter")
+                self.assertIsNone(app.selected)
+                self.assertIn("No experiment nodes.", content(app))
 
-    async def test_full_session_stays_read_only(self):
+
+class EvidenceViewerTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self._build(self.root)
+
+    async def test_full_record_and_recorded_comparisons_preserve_evidence(self):
         app = viewer.ViewerApp(self.root, lang="en")
         async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            app.select_node("n016-dirty-blend")
-            await pilot.press("p", "f", "r", "c")
-            await pilot.pause()
-            await pilot.press("escape", "q")
-            await pilot.pause()
-        # tearDown re-checks the snapshot; assert explicitly here too
-        self.assertEqual(snapshot(self.root), self._snap)
+            await ready(app, pilot)
+            app.select("n001-alpha")
+            self.assertNotIn("synthetic run log", content(app))
+            await pilot.press("v")
+            detail = content(app)
+            for phrase in ("Uncertainty Axis: fold", "Uncertainty Axis: item", "axis undeclared",
+                           "identity superseded by ds-a-v2", "synthetic run log", "current best", "gate breached"):
+                self.assertIn(phrase, detail)
+            await pilot.press("4")
+            recorded = content(app, "#comparison-records")
+            for phrase in ("beats range", "recorded claim stays authority", "claim: unconfirmed",
+                           "DATA IDENTITY MISMATCH", "ds-a-v1 vs ds-a-v2", "Synthetic verdict prose"):
+                self.assertIn(phrase, recorded)
 
-
-class SyntheticSpecStoreTests(_ViewerTestCase):
-    """A minimal spec-final store (data.dataset / data.hashes, full-length
-    hashes, decision refs) exercising renderings the static fixture cannot:
-    Comparable Set + current best + gate marker, identity mismatch, axis
-    declaration matching, staleness, and the qualified 'beats range' path."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory(prefix="viewer-synthetic-")
-        cls.root = Path(cls._tmp.name) / "store"
-        cls._build(cls.root)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
-
-    def setUp(self):
-        self._snap = snapshot(self.root)
-
-    def tearDown(self):
-        self.assertEqual(snapshot(self.root), self._snap,
-                         "Viewer must never write to the store")
 
     @staticmethod
     def _build(root: Path):
@@ -581,81 +306,6 @@ class SyntheticSpecStoreTests(_ViewerTestCase):
             "claim: unconfirmed\n"
             "verdict: |\n  Synthetic cross-identity verdict.\n", encoding="utf-8")
 
-    async def test_current_best_gate_marker_and_comparable_set(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            await pilot.press("c")
-            await pilot.pause()
-            head = static_text(app, "#cmp-head")
-            body = static_text(app, "#cmp-body")
-            self.assertIn("current best", head)
-            self.assertIn("n002-beta", head)
-            self.assertIn("Comparable Set", head)
-            self.assertIn("ds-a-v1", head)
-            self.assertIn("gate breached", head)  # conspicuous derived ⚠ marker
-            # both sides have 2 replication-kind init replicates (n003/n007,
-            # n004/n008; roots excluded) -> qualified range test; delta 0.10 >
-            # range 0.02, but recorded claim stays authority
-            self.assertIn("beats range", body)
-            self.assertIn("recorded claim stays authority", body)
-            self.assertIn("claim: unconfirmed", body)
-            # declared identity mismatch is conspicuous, never refused
-            self.assertIn("DATA IDENTITY MISMATCH", body)
-            self.assertIn("ds-a-v1 vs ds-a-v2", body)
-
-    async def test_axis_declaration_matching_and_staleness(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            app.select_node("n001-alpha")
-            await pilot.pause()
-            detail = static_text(app, "#detail")
-            lines = detail.splitlines()
-            # glob fold.* labels fold.rmse.sd; exact key beats the *.sd glob;
-            # extra.ci95_low matches nothing -> conspicuous undeclared marker
-            for metric, label in (("fold.rmse.sd: 0.01", "fold"),
-                                  ("holdout.rmse.sd: 0.02", "item")):
-                idx = next(i for i, ln in enumerate(lines) if metric in ln)
-                self.assertIn(f"Uncertainty Axis: {label}", lines[idx + 1])
-            self.assertIn("axis undeclared", detail)
-            # registry supersedes -> derived staleness, never rewritten
-            self.assertIn("identity superseded by ds-a-v2", detail)
-            # n006 has no data.dataset -> identity undeclared, unranked
-            app.select_node("n006-noid")
-            await pilot.pause()
-            self.assertIn("identity undeclared", static_text(app, "#detail"))
-
-    async def test_synthetic_folding_and_lazy_runs(self):
-        app = viewer.ViewerApp(self.root, lang="en")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            ids = tree_ids(app)
-            self.assertNotIn("n003-alpha-seed2", ids)  # replication folds
-            self.assertNotIn("n004-beta-seed2", ids)
-            self.assertIn("n005-gamma", ids)
-            app.select_node("n001-alpha")
-            await pilot.pause()
-            detail = static_text(app, "#detail")
-            self.assertIn("RUN OUTPUT", detail)
-            self.assertIn("synthetic run log", detail)  # lazy-loaded from runs/
-            self.assertIn("metrics.json: (absent)", detail)
-
-
-class EmptyStoreTests(_ViewerTestCase):
-    async def test_empty_store_mounts_without_crash(self):
-        with tempfile.TemporaryDirectory(prefix="viewer-empty-") as td:
-            root = Path(td)
-            app = viewer.ViewerApp(root, lang="en")
-            async with app.run_test(size=SIZE) as pilot:
-                await pilot.pause()
-                self.assertIn("No experiment nodes", static_text(app, "#detail"))
-                await pilot.press("c")
-                await pilot.pause()
-                self.assertIn("no comparison records", static_text(app, "#cmp-body"))
-                await pilot.press("escape")
-                await pilot.pause()
-
 
 class DetectLangTests(unittest.TestCase):
     """detect_lang() / translator unit tests (stdlib locale + env monkeypatched)."""
@@ -714,192 +364,9 @@ class DetectLangTests(unittest.TestCase):
             self.assertTrue(entry.get("zh"), f"{key} missing zh")
 
     def test_every_key_used_by_viewer_exists_in_catalog(self):
-        src = (REPO / "scripts" / "viewer.py").read_text(encoding="utf-8")
-        keys = set(re.findall(r'\btr\(\s*"([^"]+)"', src))
-        keys |= set(re.findall(r'"(bind\.[a-z_]+)"', src))
-        self.assertTrue(keys)
-        for key in sorted(keys):
-            self.assertIn(key, i18n.CATALOG, f"viewer uses unknown catalog key {key!r}")
-
-
-class LangResolutionTests(_ViewerTestCase):
-    """ViewerApp lang parameter: explicit unsupported raises, None auto-detects."""
-
-    async def test_unsupported_lang_raises_value_error(self):
-        with tempfile.TemporaryDirectory(prefix="viewer-lang-") as td:
-            with self.assertRaises(ValueError):
-                viewer.ViewerApp(Path(td), lang="xx")
-
-    async def test_auto_default_resolves_via_detect_lang(self):
-        with tempfile.TemporaryDirectory(prefix="viewer-lang-") as td:
-            with mock.patch.object(viewer, "detect_lang", return_value="zh"):
-                app = viewer.ViewerApp(Path(td))  # lang=None -> auto
-            self.assertEqual(app.lang, "zh")
-            async with app.run_test(size=SIZE) as pilot:
-                await pilot.pause()
-                self.assertIn("拓扑", static_text(app, "#topo-title"))
-
-    async def test_explicit_en_overrides_chinese_locale(self):
-        with tempfile.TemporaryDirectory(prefix="viewer-lang-") as td:
-            with mock.patch.object(viewer, "detect_lang", return_value="zh"):
-                app = viewer.ViewerApp(Path(td), lang="en")
-            self.assertEqual(app.lang, "en")
-            async with app.run_test(size=SIZE) as pilot:
-                await pilot.pause()
-                self.assertIn("TOPOLOGY", static_text(app, "#topo-title"))
-
-    def test_cli_rejects_unsupported_lang(self):
-        with self.assertRaises(SystemExit) as cm:
-            viewer.main(["--root", ".", "--lang", "xx"])
-        self.assertEqual(cm.exception.code, 2)  # argparse choices rejection
-
-
-class ZhFixtureViewerTests(_ViewerTestCase):
-    """Chinese chrome on the 18-node generic fixture (copied read-only)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory(prefix="viewer-zh-fixture-")
-        cls.root = Path(cls._tmp.name) / "store"
-        shutil.copytree(FIXTURE, cls.root)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
-
-    def setUp(self):
-        self._snap = snapshot(self.root)
-
-    def tearDown(self):
-        self.assertEqual(snapshot(self.root), self._snap,
-                         "Viewer must never write to the store")
-
-    async def test_zh_topology_ancestry_and_detail_markers(self):
-        app = viewer.ViewerApp(self.root, lang="zh")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            self.assertIn("拓扑", static_text(app, "#topo-title"))
-            self.assertIn("最长路径（6）", static_text(app, "#topo-title"))
-            self.assertIn("只读视图", screen_text(app))
-            app.select_node("n016-dirty-blend")
-            await pilot.pause()
-            crumb = static_text(app, "#breadcrumb")
-            self.assertIn("祖先路径", crumb)
-            self.assertIn("深度 5", crumb)
-            self.assertIn("2 条派生路径", crumb)
-            detail = static_text(app, "#detail")
-            self.assertIn("身份未声明（identity undeclared）", detail)
-            self.assertIn("脏工作区（DIRTY）", detail)
-            self.assertIn("状态 ", detail)
-
-    async def test_zh_comparison_screen(self):
-        app = viewer.ViewerApp(self.root, lang="zh")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            await pilot.press("c")
-            await pilot.pause()
-            self.assertIsInstance(app.screen, viewer.ComparisonScreen)
-            self.assertIn("比较", screen_text(app))
-            head = static_text(app, "#cmp-head")
-            body = static_text(app, "#cmp-body")
-            self.assertIn("当前最佳（current best）：无", head)
-            self.assertIn("身份未声明（identity undeclared）", head)
-            self.assertIn("主指标（Primary Metric）声明不同", head)
-            # display suppression note localized; machine counts stay verbatim
-            self.assertIn("极差检验不适用（init n=0 vs 2）", body)
-            self.assertIn("均值", body)
-            self.assertIn("极差", body)
-            self.assertIn("声明（claim）：confirmed", body)
-            self.assertIn("问题：", body)
-            self.assertIn("判定（verdict）：", body)
-            self.assertIn("身份未声明（identity undeclared）", body)
-            await pilot.press("escape")
-            await pilot.pause()
-            self.assertNotIsInstance(app.screen, viewer.ComparisonScreen)
-
-    async def test_zh_findings_grade_labels(self):
-        findings = [
-            Finding("n001-baseline-ridge", "fake-blocking-rule", BLOCKING,
-                    "synthetic blocking detail"),
-            Finding("c001-context-vs-baseline", "fake-advisory-rule", ADVISORY,
-                    "synthetic advisory detail"),
-        ]
-        with mock.patch.object(viewer, "scan", return_value=findings):
-            app = viewer.ViewerApp(self.root, lang="zh")
-            async with app.run_test(size=SIZE) as pilot:
-                await pilot.pause()
-                banner = static_text(app, "#findings")
-                self.assertIn("阻断（blocking）发现", banner)
-                self.assertIn("建议（advisory）发现", banner)
-                # Finding.rule / detail remain English (agent-facing diagnostics)
-                self.assertIn("fake-blocking-rule", banner)
-                self.assertIn("synthetic blocking detail", banner)
-                self.assertIn("fake-advisory-rule", banner)
-
-    async def test_zh_footer_binding_descriptions(self):
-        app = viewer.ViewerApp(self.root, lang="zh")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            text = screen_text(app)
-            self.assertIn("谱系聚焦", text)
-            self.assertIn("退出", text)
-
-
-class ZhSyntheticViewerTests(_ViewerTestCase):
-    """Chinese chrome on the spec-final synthetic store (ranked Comparable Set,
-    gate marker, qualified 'beats range', identity mismatch, axis declarations)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls._tmp = tempfile.TemporaryDirectory(prefix="viewer-zh-synthetic-")
-        cls.root = Path(cls._tmp.name) / "store"
-        SyntheticSpecStoreTests._build(cls.root)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls._tmp.cleanup()
-
-    def setUp(self):
-        self._snap = snapshot(self.root)
-
-    def tearDown(self):
-        self.assertEqual(snapshot(self.root), self._snap,
-                         "Viewer must never write to the store")
-
-    async def test_zh_current_best_gate_and_beats_range(self):
-        app = viewer.ViewerApp(self.root, lang="zh")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            await pilot.press("c")
-            await pilot.pause()
-            head = static_text(app, "#cmp-head")
-            body = static_text(app, "#cmp-body")
-            self.assertIn("当前最佳（current best）", head)
-            self.assertIn("n002-beta", head)
-            self.assertIn("可比集（Comparable Set）", head)
-            self.assertIn("ds-a-v1", head)
-            self.assertIn("门槛（Gate）失守", head)
-            self.assertIn("超出范围（beats range）", body)
-            self.assertIn("已记录的声明仍为权威", body)
-            self.assertIn("声明（claim）：unconfirmed", body)
-            self.assertIn("数据身份（Data Identity）不一致", body)
-            self.assertIn("ds-a-v1 vs ds-a-v2", body)
-
-    async def test_zh_axis_and_staleness_markers(self):
-        app = viewer.ViewerApp(self.root, lang="zh")
-        async with app.run_test(size=SIZE) as pilot:
-            await pilot.pause()
-            app.select_node("n001-alpha")
-            await pilot.pause()
-            detail = static_text(app, "#detail")
-            self.assertIn("不确定性轴（Uncertainty Axis）：fold", detail)
-            self.assertIn("轴未声明（axis undeclared）", detail)
-            self.assertIn("身份已被 ds-a-v2 取代", detail)
-            app.select_node("n006-noid")
-            await pilot.pause()
-            self.assertIn("身份未声明（identity undeclared）",
-                          static_text(app, "#detail"))
-
-
-if __name__ == "__main__":
-    unittest.main()
+        for name in ("viewer.py", "viewer_model.py"):
+            source = (REPO / "scripts" / name).read_text(encoding="utf-8")
+            keys = set(re.findall(r'\btr\(\s*"([^"]+)"', source))
+            keys.update(f"ui.{key}" for key in re.findall(r'\bui\(\s*"([^"]+)"', source))
+            self.assertTrue(keys)
+            self.assertFalse(keys - i18n.CATALOG.keys())

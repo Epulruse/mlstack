@@ -54,7 +54,7 @@ AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.js
 ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 
 SKILL_DIRS = ("experiment-tree-workflow", "workflow-orientation", "mlstack-init", "multi-model-consult")
-ROOT_SCRIPTS = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
+ROOT_SCRIPTS = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_model.py")
 SEED_ROOT_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
 PROJECT_SKILL_COPIES = (
     ".agents/skills/experiment-tree-workflow/SKILL.md",

@@ -62,7 +62,7 @@ Notes:
   .venv\Scripts\python.exe scripts\viewer.py
   ```
 
-  POSIX: `.venv/bin/python scripts/viewer.py`. Language defaults to auto (system locale `zh*` → Chinese, else English); override with `--lang {en,zh}`. Press `g` to open the draggable browser graph, `/` to find a node, and `v` to inspect Findings. Branch decisions happen in the agent conversation, never in the Viewer.
+  POSIX: `.venv/bin/python scripts/viewer.py`. Lineage, List, Detail, Compare, and Findings share one terminal window (`1`–`5`). Drag to pan the graph, use the arrows to move by position, or press `/` to find a node and `?` for shortcuts. Override the system language with `--lang {en,zh}`. Branch decisions stay in the agent conversation.
 - **Validator:** `python scripts/validate.py` with the repo env active — run after every store write. Exit 0 = no blocking Findings; exit 1 = blocking (repair before continuing).
 
 ## Repo layout
