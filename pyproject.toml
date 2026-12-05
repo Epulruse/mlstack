@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mlstack"
-version = "0.1.0"
+version = "0.1.1"
 description = "Experiment Tree Workflow — personal ML-research agent workflow (experiment lineage DAG, human Branch Decision Points), packaged as a harness-native plugin."
 requires-python = ">=3.12"
 license = "MIT"
