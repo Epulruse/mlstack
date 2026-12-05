@@ -9,7 +9,8 @@ import os
 import re
 import subprocess
 import sys
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -30,6 +31,7 @@ EXECUTED = {"done", "failed", "pruned"}
 RECEIPT = "receipt.json"
 MAX_JSON = 8 * 1024 * 1024
 PREFLIGHT_TIMEOUT = 30
+ADMISSION_TIMEOUT = 30
 CODE_SNAPSHOT_PATHS = (
     ".",
     *(f":(top,glob,exclude)experiments/n[0-9]*-*/{name}"
@@ -135,6 +137,22 @@ def lock(path, *, create=True):
             if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
                 raise
             raise Busy("another workflow process holds the execution lock") from exc
+        yield
+
+
+@contextmanager
+def admission_lock(path):
+    deadline = time.monotonic() + ADMISSION_TIMEOUT
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(lock(path))
+                break
+            except Busy as exc:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise Busy("timed out waiting for run admission") from exc
+                time.sleep(min(remaining, 0.05))
         yield
 
 
@@ -350,8 +368,11 @@ def authorize_run(root, node_id):
     for other_id, other in nodes.items():
         if other_id != node_id and other.get("status") == "running":
             previous_output = local_path(root, f"runs/{other_id}")
-            if previous_output.exists():
-                raise WorkflowError(f"reconcile running node {other_id} with resume before executing another node")
+            if previous_output.exists() or receipt_path(root, other_id).exists():
+                other_state = run_state(root, other_id, other)["state"]
+                if (other.get("decision") != decision_id
+                        or other_state not in {"running", "ready_to_seal", "ready_to_record"}):
+                    raise WorkflowError(f"reconcile running node {other_id} with resume before executing another node")
     blocking = [finding for finding in scan(root, files=files) if finding.severity == BLOCKING]
     if blocking:
         first = blocking[0]
@@ -402,38 +423,47 @@ def run(root, args):
     if tracked.stdout or not ignored:
         raise WorkflowError("run directory and workflow lock must be gitignored and untracked")
     out.parent.mkdir(exist_ok=True)
-    with lock(local_path(root, lock_path)):
-        if out.exists() or sealed.exists():
-            raise WorkflowError("run output or sealed receipt already exists; use resume, never rerun this node")
-        decision, config, entrypoint, config_bytes, artifacts, use_preflight = authorize_run(root, node_id)
-        python = interpreter(root, args.python)
-        checked = None
-        if use_preflight:
+    admission = local_path(root, lock_path)
+    python = interpreter(root, args.python)
+    checked = None
+    checked_inputs = None
+    with ExitStack() as attempt:
+        while True:
+            with admission_lock(admission):
+                if out.exists() or sealed.exists():
+                    raise WorkflowError("run output or sealed receipt already exists; use resume, never rerun this node")
+                decision, config, entrypoint, config_bytes, artifacts, use_preflight = authorize_run(root, node_id)
+                inputs = decision, config_bytes
+                if checked_inputs is not None and inputs != checked_inputs:
+                    raise WorkflowError("Decision or Frozen Config changed during execution preflight")
+                if not use_preflight or checked_inputs is not None:
+                    anchor, patch = snapshot(root)
+                    if config.read_bytes() != config_bytes:
+                        raise WorkflowError("Frozen Config changed during execution preflight")
+                    out.mkdir()
+                    attempt.enter_context(lock(out / ".active"))
+                    if patch:
+                        (out / "patch.diff").write_bytes(patch)
+                    receipt = {"version": 2, "node": node_id, "decision": decision, "state": "running",
+                               "started_at": now(), "anchor": anchor, "config_sha256": digest(config_bytes),
+                               "patch_sha256": digest(patch) if patch else None,
+                               "fingerprint": _fingerprint(config_bytes, anchor, patch)}
+                    atomic_receipt(out / RECEIPT, receipt)
+                    break
             checked = preview(root, python, entrypoint, config, args.preflight_timeout, preflight=True)
             if not checked["ok"]:
                 print_json({"id": node_id, "state": "preflight_failed", "preflight": checked})
                 return 2
-        anchor, patch = snapshot(root)
-        if config.read_bytes() != config_bytes:
-            raise WorkflowError("Frozen Config changed during execution preflight")
-        out.mkdir()
-        with lock(out / ".active"):
-            if patch:
-                (out / "patch.diff").write_bytes(patch)
-            receipt = {"version": 2, "node": node_id, "decision": decision, "state": "running",
-                       "started_at": now(), "anchor": anchor, "config_sha256": digest(config_bytes),
-                       "patch_sha256": digest(patch) if patch else None,
-                       "fingerprint": _fingerprint(config_bytes, anchor, patch)}
-            atomic_receipt(out / RECEIPT, receipt)
-            receipt.update(contract(root, python, entrypoint, config, out, args.timeout))
-            receipt["artifact_sha256"] = {}
-            if receipt["failure"] is None:
-                try:
-                    receipt["artifact_sha256"] = artifact_checksums(out, artifacts)
-                except (OSError, ValueError, WorkflowError) as exc:
-                    receipt.update(failure=f"invalid receipt artifact: {exc}", metrics={}, metrics_sha256=None)
-            receipt.update(state="finished", finished_at=now())
-            atomic_receipt(out / RECEIPT, receipt)
+            checked_inputs = inputs
+        receipt.update(contract(root, python, entrypoint, config, out, args.timeout))
+        receipt["artifact_sha256"] = {}
+        if receipt["failure"] is None:
+            try:
+                receipt["artifact_sha256"] = artifact_checksums(out, artifacts)
+            except (OSError, ValueError, WorkflowError) as exc:
+                receipt.update(failure=f"invalid receipt artifact: {exc}", metrics={}, metrics_sha256=None)
+        receipt.update(state="finished", finished_at=now())
+        atomic_receipt(out / RECEIPT, receipt)
     state = run_state(root, node_id, {"status": "running", "decision": decision})
     if checked is not None:
         state["preflight"] = checked
@@ -477,8 +507,10 @@ def run_state(root, node_id, node):
         if receipt.get("state") == "running":
             if status == "running" and active(local_path(root, f"runs/{node_id}/.active")):
                 return dict(result, state="running")
-            raise WorkflowError("no live runner and no final receipt; do not rerun")
-        if receipt.get("state") != "finished":
+            receipt, _ = read_json(path, "receipt.json", maximum=MAX_RECEIPT)
+            if isinstance(receipt, dict) and receipt.get("state") == "running":
+                raise WorkflowError("no live runner and no final receipt; do not rerun")
+        if not isinstance(receipt, dict) or receipt.get("state") != "finished":
             raise WorkflowError("unrecognized receipt state")
         receipt = terminal_receipt(path.read_bytes(), node_id, node.get("decision"))
         config = local_path(root, f"experiments/{node_id}/config.yaml").read_bytes()

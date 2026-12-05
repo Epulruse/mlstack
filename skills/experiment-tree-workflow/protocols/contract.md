@@ -114,7 +114,7 @@ scaffolded helper with a Python that has PyYAML. The base Execution Contract rem
 |---|---|
 | `doctor --preflight <config.yaml> [--timeout 30]` | Run the standard zero-fit mode of a trusted entrypoint. Uses the same launcher, config and Python environment as `run`, without an initialized store or a Decision. |
 | `doctor --smoke <config.yaml> [--timeout 30]` | Smoke-test a trusted, cheap config without Git, a Decision, or an initialized store. Passes a temporary absolute `--out` outside the project; use entrypoints that accept it. The helper cleans the output; it is **not a sandbox** for the entrypoint and does not undo its side effects. The timeout covers the direct subprocess. |
-| `run <node-id> [--timeout SECONDS] [--preflight-timeout SECONDS]` | Execute an authorized `running` node in its canonical, ignored `runs/<node-id>/` once. Checks Findings, Run Allowance and direct-parent Gates. If the Frozen Config declares `preflight: true`, check setup before the attempt. |
+| `run <node-id> [--timeout SECONDS] [--preflight-timeout SECONDS]` | Execute an authorized `running` node in its canonical, ignored `runs/<node-id>/` once. Checks Findings, Run Allowance and direct-parent Gates. Independent nodes under the same Decision may execute in parallel. If the Frozen Config declares `preflight: true`, check setup before the attempt. |
 | `seal <node-id> [--include-patch]` | Publish verified bytes to `experiments/<id>/receipt.json` and return a `receipt.sha256` reference for the agent to record. Rechecks the declared local artifact hashes. If dirty, review the local patch and pass `--include-patch` to publish it too. Does not edit YAML or commit. |
 | `resume [<node-id>] --json` | Inspect the Decision and run states: `running` (active runner), `ready_to_seal` (local terminal receipt), `ready_to_record` (sealed receipt awaiting YAML link), or `recorded`. `unknown` means missing, interrupted, or conflicting evidence. Old v1 local receipts may still suggest legacy fields. Never retries or writes. |
 
@@ -126,6 +126,13 @@ remove `status: running` and any `out_dir`. The sealed outcome derives `done` or
 A failed Gate is still `done` on successful execution. Run the validator after recording. If the
 runner itself is killed before it records an outcome, a child may still be alive: inspect it
 and its artifacts; the helper will not infer success or retry from `metrics.json` alone.
+
+The project lock protects admission, snapshot capture and the first receipt only. A runner
+waits up to 30 seconds to acquire it. Preflight and fitting happen outside that lock; the
+per-node lock prevents a concurrent attempt or seal for the same node. Independent peers under
+one Decision need not seal each other's receipts before fitting. Parent dependencies, unknown
+attempts and unreconciled runs from another Decision still block admission. The runner does not
+assign CPU or GPU resources: executors must agree on resource limits and avoid shared writes.
 
 The helper's [scoped snapshot](store.md#code-snapshot-anchor-head-sha--patch) includes
 non-ignored untracked execution files but excludes the ledger and earlier patches. **Review it

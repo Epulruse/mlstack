@@ -285,6 +285,13 @@ node as `running` first. The helper executes exactly that node, not its continua
 leaves a local receipt instead of editing the store. The underlying manual contract remains
 supported, including cases not covered by the helper's stricter checks.
 
+For a parallel batch, the recorder marks the independently authorized nodes `running` before
+dispatch and remains the sole YAML writer. Give each executor its exact node ID, immutable
+inputs and resource limits; it writes only its own `--out` contents. Do not edit shared code,
+configs or caches while workers are live. Stage dependent children only after the producer's
+receipt is linked and its applicable Gates permit continuation. Parallel execution changes
+neither the Run Allowance nor the Decision boundary.
+
 For entrypoints that support the [standard zero-fit preflight](contract.md#standard-zero-fit-preflight),
 use `doctor --preflight <config.yaml>` during preparation and set `preflight: true` in the Frozen
 Config to require the same check before fitting. A setup failure is not an executed node.

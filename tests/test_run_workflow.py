@@ -96,6 +96,92 @@ class RunWorkflowTests(unittest.TestCase):
         git(self.root, "commit", "-m", "BDP d001: extend synthetic baseline")
         self.write_node(status="running", decision=DECISION_ID)
 
+    def approve_peer(self):
+        peer = "n002-synth-peer"
+        directory = self.root / "experiments" / peer
+        directory.mkdir()
+        shutil.copyfile(self.config, directory / "config.yaml")
+        (directory / "node.yaml").write_text(
+            f"id: {peer}\ntitle: Peer\nstatus: running\nconfig_ref: config.yaml\n"
+            f"decision: {DECISION_ID}\ncreated_at: 2026-12-01T10:01:00Z\n", encoding="utf-8",
+        )
+        record = self.root / "decisions" / (DECISION_ID + ".yaml")
+        text = record.read_text(encoding="utf-8").replace("allowance: 1", "allowance: 2")
+        record.write_text(text.replace(f"  - {NODE}\n", f"  - {NODE}\n  - {peer}\n"), encoding="utf-8")
+        return peer
+
+    def test_independent_fits_can_run_concurrently_in_one_store(self):
+        self.approve()
+        peer = self.approve_peer()
+        self.entrypoint.write_text('''import sys, time
+from pathlib import Path
+
+out = Path(sys.argv[-1])
+other = next(path for path in Path('experiments').glob('n*') if path.name != out.name)
+(out / 'fitting').touch()
+deadline = time.monotonic() + 15
+while not (Path('runs') / other.name / 'fitting').exists():
+    if time.monotonic() > deadline:
+        sys.exit('peer never entered the fit')
+    time.sleep(.03)
+(out / 'metrics.json').write_text('{"metrics":{"holdout.rmse":0.1}}')
+''', encoding="utf-8")
+        with subprocess.Popen(self.command("run", NODE), cwd=self.root, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as first, \
+             subprocess.Popen(self.command("run", peer), cwd=self.root, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as second:
+            try:
+                for process in (first, second):
+                    stdout, stderr = process.communicate(timeout=25)
+                    self.assertEqual(process.returncode, 0, stdout + stderr)
+                    self.assertEqual(json.loads(stdout)["state"], "ready_to_seal")
+            finally:
+                for process in (first, second):
+                    if process.poll() is None:
+                        process.kill()
+                        process.communicate(timeout=20)
+        report = json.loads(self.call("resume", "--json").stdout)
+        self.assertEqual(report["decision"]["reserved"], 2)
+        self.assertEqual(report["decision"]["unreserved"], 0)
+        self.assertEqual({node["state"] for node in report["nodes"]}, {"ready_to_seal"})
+
+    def test_finished_peer_does_not_require_sealing_before_independent_fit(self):
+        self.approve()
+        peer = self.approve_peer()
+        self.call("run", NODE)
+        self.call("run", peer)
+        self.assertFalse((self.directory / "receipt.json").exists())
+
+    def test_unknown_peer_attempt_blocks_admission(self):
+        self.approve()
+        peer = self.approve_peer()
+        (self.root / "runs" / peer).mkdir(parents=True)
+        self.assertIn("reconcile running node", self.call("run", NODE, expected=2).stderr)
+        self.assertFalse(self.out.exists())
+
+    def test_pending_attempt_from_older_decision_is_not_a_parallel_peer(self):
+        self.approve()
+        self.call("run", NODE)
+        peer = self.approve_peer()
+        latest = "d002-next"
+        (self.root / "decisions" / f"{latest}.yaml").write_text(
+            DECISION.replace(NODE, peer), encoding="utf-8",
+        )
+        peer_record = self.root / "experiments" / peer / "node.yaml"
+        peer_record.write_text(peer_record.read_text(encoding="utf-8").replace(DECISION_ID, latest),
+                               encoding="utf-8")
+        self.assertIn(f"reconcile running node {NODE}", self.call("run", peer, expected=2).stderr)
+
+    def test_concurrent_launches_cannot_start_same_node_twice(self):
+        self.approve()
+        with subprocess.Popen(self.command("run", NODE), cwd=self.root, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as first, \
+             subprocess.Popen(self.command("run", NODE), cwd=self.root, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as second:
+            results = [(process, *process.communicate(timeout=25)) for process in (first, second)]
+        self.assertEqual(sorted(process.returncode for process, _, _ in results), [0, 2], results)
+        self.assertIn("never rerun", next(stderr for process, _, stderr in results if process.returncode == 2))
+
     def test_smoke_requires_no_store_git_or_viewer(self):
         with tempfile.TemporaryDirectory() as directory:
             bare = Path(directory)
