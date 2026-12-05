@@ -3,7 +3,7 @@
 Reference for preregistration, numerical hygiene, attribution, and write-back.
 Follow the order of work in [the workflow](../workflow.md#the-loop).
 
-Readout-side artifacts and comparison forms live in `NULLS.md`; priors and controls in
+Use the [null template](NULLS.md) to define readouts and comparison forms, and find priors and controls in
 `PRIORS.md`. This file is generic; the project's threshold values and unit hierarchy live in
 `PROJECT.md`.
 
@@ -14,7 +14,7 @@ Readout-side artifacts and comparison forms live in `NULLS.md`; priors and contr
 State clearly what is being estimated before talking about numbers. Four questions:
 
 - **Target population**: which new units the inference must cover (new individuals / new
-  groups / new sites / new time periods / within the known library)
+  groups / new sites / new time periods / within the observed units)
 - **Target unit**: over which unit the effect is averaged
 - **Target effect**: mean difference / MSE difference / ranking increment / calibration
   error / coverage
@@ -28,8 +28,8 @@ Rules:
   level the clustering supports and write it into the conclusion's boundaries.
 - Data often has several nesting levels (individual, group, site, time, annotator). The
   target unit determines the clustering level, not the reverse.
-- Conditioning on the outcome variable (grouping by ground truth, grouping by error)
-  introduces a selection artifact; take the corresponding entry from `NULLS.md`.
+- When conditioning on outcomes, specify the selection rule and build a null with the
+  same conditioning. Record it with the [null template](NULLS.md).
 - The same candidate can have effects of different signs under different estimands. Reports
   bind to the estimand; never write them detached from it.
 
@@ -45,24 +45,21 @@ Aggregate worsening is allowed.
 Criteria = the preregistered protection gates, held jointly for the population, subgroups,
 and other tasks.
 
-When existence holds but deployment has not passed, switch to a read-only recheck: freeze
-both predictions, run a calibration decomposition, and see whether the centering and ranking
-gains survive calibration. Zero training cost.
-
-This path is especially worth taking when the improvement lands on the side calibration
-cannot create.
+When existence holds but deployment has not passed, freeze the existing outputs and
+preregister a read-only recheck. State the deployment criterion at issue, the diagnostic,
+and what result would change the decision. Report unaffected dimensions separately.
 
 ## Declare the deployment target first
 
 The deployment target decides which dimension you are allowed to trade off:
 
-- **Point estimation**: MSE/RMSE; accept conditional-mean shrinkage.
-- **Retrieval or ranking**: monotone rescaling is completely inert; only order matters.
+- **Point estimation**: choose an error measure for the target quantity.
+- **Retrieval or ranking**: evaluate order directly with the declared rank metric.
 - **External-scale annotation**: define the scale first and validate calibration and
   interpretability; variance matching is only one possible target.
 
-Report rank correlation alongside: monotone calibration does not change order, and
-ranking-type metrics are a cleaner readout of discrimination information.
+When tracking both ranking and calibration, report them separately on the same evaluation
+units. Strictly increasing calibration preserves order; flat regions may introduce ties.
 
 ## Unit isolation
 
@@ -96,16 +93,10 @@ Cross-model comparisons with different input supports do not support single-fact
 Stage comparisons within the same frozen model are the clean localization. Stages of
 different dimensionality sharing one regularization grid does not mean equal capacity.
 
-**Head-family changes require a calibration probe.** When the readout head family changes
-(e.g. analytic Ridge → stochastic MLP), "capacity/budget matched" is not operationalizable by
-inspection: an MLP's effective capacity under weight decay + early stopping is not comparable
-to a Ridge penalty coefficient by reading the config. Before freezing such a change, run a
-cheap **validation-only** regularization/trajectory calibration probe (never the test set) and
-record the chosen setting and its validation evidence in the preregistration. The probe must
-also evaluate **protection-surface** behavior (e.g. validation spread and within-unit ratios)
-against the gate thresholds about to be frozen, so the preregistration does not freeze a gate
-the calibrated design predictably trips. The probe is calibration diagnostics, not an
-experiment node.
+**Model-family changes require a calibration probe.** Use a cheap validation-only probe to
+check capacity and budget matching and the proposed protection thresholds. Record the
+chosen settings and validation evidence before freezing the design. The probe is setup
+diagnostics, not an experiment node or a test-set result.
 
 ## Numerical hygiene
 
@@ -207,10 +198,10 @@ support and Gates; an unchanged choice need not be copied into another prose che
 ```
 Candidate:           <name>
 Estimand:
-  Target population: <new individuals | new groups | new sites | new time periods | within the known library>
+  Target population: <population to which the result should generalize>
   Target unit:       <...>
   Target effect:     <mean difference | MSE difference | ranking increment | calibration error>
-  Conditioning:      <unconditional | outcome subset (take the selection entry from NULLS.md)>
+  Conditioning:      <unconditional | selection rule and corresponding null>
   Inference scope:   <which level the clustering supports>
 Gap:                 <prior | evidence: tested / untested | pipeline fit: satisfied / partial / gap>
 Channel/strength:    <soft → hard | rationale>
@@ -297,8 +288,8 @@ Frontier state: <representation/data scale/target caliber changed? | re-estimate
 
 - Same-type search for 2–3 consecutive cycles with effect size ≤ noise and mostly crossing
   zero → downgrade to read-only; stop the same-type search.
-- Existence holds, deployment not passed → read-only revival; preregister, then run the
-  calibration decomposition.
+- Existence holds, deployment not passed → preregister a read-only check of the unresolved
+  deployment criterion.
 - Insufficient power → report direction only; wait for the interval.
 - Readout already at its analytic optimum → take the analytic solution directly; give the
   compute to channels with bigger gaps.

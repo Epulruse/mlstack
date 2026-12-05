@@ -101,5 +101,6 @@ uv pip install --python .venv\Scripts\python.exe -e ".[viewer]"
 - **Tests** (stdlib unittest): `.venv\Scripts\python.exe -m unittest discover -s tests -v`
 - **Rebuild** bundles + manifests + dogfood instance: `.venv\Scripts\mlstack.exe build` (or `mlstack build` with the env active)
 - **Drift gate:** `.venv\Scripts\mlstack.exe build --check`
+- **Pre-push check:** run `git config --local core.hooksPath .githooks` once in this clone (merge with any existing hooks first). Pushes to `main` and `v<version>` tags require a matching tracked checkout and up-to-date generated files; release tags must match `pyproject.toml`. This local check does not replace tests or CI.
 - **Dependency envelope: stdlib + PyYAML + Textual — nothing else.** The validator uses stdlib + PyYAML only; Textual is for the Viewer.
 - **Do not pip-install into the system Python** — it is uv-managed and PEP-668 externally managed. All installs go through `uv` into `.venv`.

@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+
+fail() {
+    printf 'pre-push: %s\n' "$*" >&2
+    exit 1
+}
+
+if [ -x .venv/Scripts/python.exe ]; then
+    python=.venv/Scripts/python.exe
+elif [ -x .venv/bin/python ]; then
+    python=.venv/bin/python
+elif command -v python3 >/dev/null 2>&1; then
+    python=python3
+else
+    python=python
+fi
+
+check_build=false
+version=
+while read -r local_ref local_oid remote_ref remote_oid; do
+    case "$remote_ref" in
+        refs/heads/main|refs/tags/v[0-9]*) ;;
+        *) continue ;;
+    esac
+    case "$local_oid" in
+        *[!0]*) ;;
+        *) continue ;;
+    esac
+
+    target=$(git rev-parse --verify "$local_oid^{commit}") || fail "not a commit: $local_ref"
+    git diff --quiet --no-ext-diff "$target" -- ||
+        fail "tracked checkout differs from $remote_ref; validate and commit it before pushing"
+    check_build=true
+
+    case "$remote_ref" in
+        refs/tags/v*)
+            if [ -z "$version" ]; then
+                version=$("$python" -Bc 'import tomllib; print(tomllib.loads(open("pyproject.toml", encoding="utf-8").read())["project"]["version"])') ||
+                    fail "cannot read project version; activate the repo Python environment"
+            fi
+            [ "$remote_ref" = "refs/tags/v$version" ] ||
+                fail "${remote_ref#refs/tags/} does not match pyproject.toml version $version"
+            ;;
+    esac
+done
+
+if [ "$check_build" = true ]; then
+    extra=$(git ls-files --others --exclude='__pycache__/' --exclude='*.pyc' -- \
+        src/mlstack/build.py src/mlstack/templates protocols scripts skills \
+        .agents/skills/experiment-tree-workflow .claude/skills/experiment-tree-workflow \
+        .antigravity-plugin .claude-plugin plugin.json gemini-extension.json pyproject.toml \
+        AGENTS.md CLAUDE.md GLOSSARY.md experiments/.gitattributes) ||
+        fail "cannot verify build inputs"
+    [ -z "$extra" ] || fail "untracked build inputs or outputs: $extra"
+    "$python" -B src/mlstack/build.py --check
+fi

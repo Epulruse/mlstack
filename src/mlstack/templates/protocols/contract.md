@@ -42,8 +42,7 @@ Write a **full, self-contained YAML config per node** — never a parent-diff. D
 ### `hyperparams.seed_semantics` — the one required key
 
 - Set `hyperparams.seed_semantics` ∈ `init` \| `subset` \| `split` \| `deterministic`. It lives inside the free `hyperparams` subtree, so the field list is unchanged.
-- **Only `init` yields independent replicates.** `subset` / `split` seeds select a data subset or split and are automatically excluded from variance samples — they yield variants, not replicates (see **Replication** in `GLOSSARY.md`). `deterministic` marks an analytic/deterministic head whose re-runs are identical (range 0): its replication children **never count as independent replicates and cannot support `claim: confirmed`** — the counting rule is unchanged (only `init` counts).
-- **Deterministic heads are directional-only by design.** A `deterministic` head (e.g. an analytic Ridge fit) can never reach `claim: confirmed`: the machine floor (≥2 independent `init` replicates, delta > range) is **unreachable by design — the intended outcome, not a gap to patch**. Clustered intervals on the sampling axis are **labelled diagnostics, not a confirmation route**. A deterministic node reports **directional evidence**; confirmation requires genuinely stochastic `init` replicates. This is a deliberate design ruling — do not open a clustered-interval confirmation path.
+- **Only `init` yields independent training replicates.** `subset` and `split` seeds select data variants; a `deterministic` rerun repeats the same fit. None counts toward [the confirmation threshold](#evidence-floor--uncertainty-axes).
 - Treat this as a hard, machine-decidable field, not a soft convention: a config-diff rule alone cannot catch a seed that *selects a subset*. Existence + enum are checked at write time (`store.md`). With no independent replicates a **Comparison** `claim` cannot reach `confirmed`.
 
 ### `primary_metric` rules
@@ -60,30 +59,29 @@ Write a **full, self-contained YAML config per node** — never a parent-diff. D
 - Place it **top-level, not inside `hyperparams`**: an axis is metric metadata, not a knob.
 - The **Viewer** labels spread/interval diagnostic keys from this declaration; an undeclared spread key gets a conspicuous "axis undeclared" marker, never a suffix guess (`viewer.md`). Verdict prose must still label its axis (§8). Well-formedness only is checked at write time; a declared glob may legitimately match nothing under null→omit (`store.md`).
 
-### Example config (decided fields only; illustrative values)
+### Frozen Config format
 
 ```yaml
-# experiments/n012-ridge-l2/config.yaml — the Frozen Config
-hypothesis: "L2 ridge on frozen features lowers strict-holdout valence RMSE vs the parent."
-parents: [n007-feature-baseline]
-entrypoint: src/run_ridge.py
-seed: 17
+# experiments/<node-id>/config.yaml
+hypothesis: "<intervention, expected effect, comparison, and rationale>"
+parents: ["<parent-node-id>"]     # [] for a root node
+entrypoint: <repo-relative-entrypoint.py>
+seed: <integer>
 data:
   paths:
-    - data/features/train.npz
-    - data/ratings/holdout.csv
+    - <repo-relative-input-path>
   hashes:                        # optional content pins (path -> sha256)
-    data/ratings/holdout.csv: 3b1f2a9c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8
-  dataset: ds-strict-v2          # optional Dataset Version ref
+    <repo-relative-input-path>: "<sha256>"
+  dataset: <dataset-version-id>  # optional
 hyperparams:
-  seed_semantics: init           # required key: init | subset | split | deterministic
-  alpha: 1.0                     # free knob
+  seed_semantics: <init | subset | split | deterministic>
+  <setting>: <value>
 primary_metric:
-  name: holdout.v_rmse
-  direction: minimize
+  name: <metric-key>
+  direction: <minimize | maximize>
 uncertainty_axes:                # optional
-  fold.*: fold
-env: .venv                       # optional project-defined hint
+  <metric-key-or-pattern>: <axis-label>
+env: <environment-hint>          # optional
 ```
 
 ## 3. Invocation
@@ -91,19 +89,13 @@ env: .venv                       # optional project-defined hint
 Fix only this CLI surface:
 
 ```
-python <entrypoint> --config <node.yaml> --out <dir>
+python <entrypoint> --config experiments/<node-id>/config.yaml --out runs/<node-id>
 ```
 
 - Run with **working directory = repo root**; keep **all paths repo-relative**.
 - Use **one isolated subprocess per execution**; the agent captures stdout/stderr.
 - The entrypoint **creates the output directory if missing**.
 - The out dir is **1:1 with the node id and never reused**; every re-run is a new node. `runs/` is wholly gitignored (`store.md`).
-
-Example:
-
-```
-python src/run_ridge.py --config experiments/n012-ridge-l2/config.yaml --out runs/n012-ridge-l2
-```
 
 ### Optional local runner
 
@@ -175,7 +167,7 @@ need to be preregistered before the control executes.
 
 ### `metrics.json`
 
-- Write a **flat numeric namespace**: `{"metrics": {name: number}}`, with a **dot-separated hierarchy**; encode split/library in key prefixes (e.g. `holdout.v_rmse`).
+- Write a **flat numeric namespace**: `{"metrics": {name: number}}`, with a **dot-separated hierarchy** (e.g. `<split>.<segment>.<metric>`).
 - Write it **only on success**, **atomically** (temp file + rename), so "metrics.json exists and parses" is a trustworthy success signal.
 - Validity rules:
   - **Flat numeric keys, dot hierarchy.** Exact-equality alignment across nodes is a comparison rule (§9).
@@ -185,7 +177,7 @@ need to be preregistered before the control executes.
 Example:
 
 ```json
-{"metrics": {"holdout.v_rmse": 0.412, "holdout.n": 240, "gate.rmse_budget": 1}}
+{"metrics": {"eval.error": 0.25, "eval.n": 16, "gate.error_limit": 1}}
 ```
 
 ### Adapter rules
@@ -247,7 +239,7 @@ def load_config(path):
 
 
 # --- Adapter: nested panels -> flat numeric namespace -----------------------
-MIN_SUPPORT = 5  # project-defined small-support floor (calibration precedent, not a contract rule)
+MIN_SUPPORT = 2  # illustrative; choose the floor for the project's estimand
 
 
 def flatten_metrics(panels):
@@ -308,8 +300,8 @@ def main():
     seed = config["seed"]                          # real code MUST use the seed
     panels = {
         "holdout": {
-            "lib_a": {"v_rmse": 0.412, "n": 240, "groups": 48},
-            "lib_b": {"v_rmse": float("nan"), "n": 3},  # omitted: non-finite + small support
+            "all": {"error": 0.25, "n": 16},
+            "small": {"error": float("nan"), "n": 1},
         },
     }
     # =========================================================================
@@ -319,12 +311,12 @@ def main():
     # --- Gate: threshold frozen in hyperparams; emit a 0/1 diagnostic --------
     # Gate failure does NOT change `done`; never relax a frozen threshold.
     # Direction folding is the entrypoint's job (monotone, rankable).
-    budget = config["hyperparams"].get("gate_rmse_budget")
+    budget = config["hyperparams"].get("error_limit")
     primary = config["primary_metric"]
     if budget is not None and primary["name"] in metrics:
         value = metrics[primary["name"]]
         passed = value <= budget if primary["direction"] == "minimize" else value >= budget
-        metrics["gate.rmse_budget"] = 1 if passed else 0
+        metrics["gate.error_limit"] = 1 if passed else 0
 
     # --- Atomic, success-only write: temp file + rename ----------------------
     fd, tmp = tempfile.mkstemp(dir=args.out, suffix=".tmp")
@@ -349,7 +341,7 @@ if __name__ == "__main__":
         sys.exit(1)                  # non-zero = failed; no metrics.json written
 ```
 
-The placeholder emits `holdout.lib_a.v_rmse`; point `primary_metric.name` at that key and add a `gate_rmse_budget` threshold in `hyperparams` to see the gate fire. `allow_nan=False` makes any stray non-finite value raise, so a bad run exits non-zero without writing `metrics.json`.
+The synthetic placeholder emits `holdout.all.error`. Set `primary_metric.name` to that key and set `hyperparams.error_limit` to exercise the Gate. `allow_nan=False` makes a stray non-finite value fail before `metrics.json` is written.
 
 ## 8. Gates
 
@@ -370,20 +362,20 @@ When the control itself may violate an absolute threshold, an absolute gate misr
 1. **Freeze the control's readings** in the candidate's config: `hyperparams.control_values` — a flat map of metric key → the exact value read from the control node's record (the readings the gate is pre-registered against).
 2. **Pin the control's `metrics.json`** with a `data.hashes` entry (`runs/<control-id>/metrics.json` → sha256), so the frozen values are traceable to the pinned artifact (run-artifact consumption, §11). Reference the pinned file in `data.paths` when the entrypoint reads it.
 3. **Runtime drift check, fail-loud:** the entrypoint compares the pinned control readings against `hyperparams.control_values` and **aborts (non-zero exit, no `metrics.json`) on any drift** — a drifted control invalidates the relative gate. Never silently rebase the gate onto new control values; that is a new pre-registration.
-4. **Relative gate = candidate ratio vs the frozen control ratio, direction stated.** E.g. for a minimize primary, pass iff `candidate.v_rmse / control_values.v_rmse <= gate_ratio_max`; emit `gate.<name>` = 0/1 as usual. The ratio's reference and direction are part of the pre-registration.
+4. **Relative gate = candidate reading divided by the frozen control reading, direction stated.** Use a ratio only when the reference makes division meaningful. For a minimize metric, pass when the ratio is at or below the frozen bound. Emit `gate.<name>` = 0/1.
 
 ```yaml
-# candidate config excerpt — relative gate against frozen control readings
+# candidate config format — relative gate against frozen control readings
 hyperparams:
   seed_semantics: init
   control_values:              # frozen from the control node's record
-    holdout.v_rmse: 0.51
-  gate_rmse_ratio_max: 1.0     # pass iff candidate/control <= 1.0 (minimize)
+    <metric-key>: <control-reading>
+  <gate-threshold-key>: <ratio-bound>
 data:
   paths:
-    - runs/n001-base/metrics.json
+    - runs/<control-node-id>/metrics.json
   hashes:
-    runs/n001-base/metrics.json: 3b1f2a9c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f8
+    runs/<control-node-id>/metrics.json: "<sha256>"
 ```
 
 `control_values` is frozen config, not a second metrics authority: it records what the gate was pre-registered against, and the `data.hashes` pin + fail-loud drift check keep it honest. The validator does not check gate semantics (prose + entrypoint-side, §9).
@@ -428,8 +420,8 @@ and [Analyze](workflow.md#6-analyze-analyst) to bound the verdict. No new schema
 ### Evidence floor & Uncertainty Axes
 
 - The mandatory floor is **every sample value listed + mean + range(min–max)**.
-- The validator checks successful, distinct sample nodes with finite Primary Metric values and counts independent `init` seeds once per family. The analyst and human judge whether delta exceeds the replicate range. A labelled sampling interval supports a claim about the target population; it does not establish training reproducibility.
-- `claim: confirmed` requires **delta greater than the range across independent replicates**, with **≥2 independent replicates** in the Comparison's `sample`. Only `seed_semantics: init` counts as independent (§2) — `subset`/`split` yield variants, and `deterministic` re-runs are identical (range 0), never independent replicates. A deterministic head is therefore **directional-only by design**: its Comparisons stay `unconfirmed` and report direction; a clustered sampling-axis interval is a labelled diagnostic, never a confirmation route (§2). **No p-values.**
+- **Training reproducibility.** `claim: confirmed` means the effect clears the range across independent randomized training initializations; it is not a general statistical confirmation label. The validator checks successful, distinct sample nodes with finite Primary Metric values and counts **at least two independent `init` replicates**, once per seed per family. The analyst and human judge whether the improvement delta exceeds the replicate range.
+- **Population inference.** A labelled sampling interval can support a claim about how a fixed model performs on the target population, within the limits of the evaluation design. This applies to deterministic models too. Report it in the verdict with its target unit and boundaries. A Comparison supported only by deterministic fits and sampling evidence stays `unconfirmed`; a sampling interval does not substitute for training replicates. **No p-values.**
 - `std` and CIs are **permitted as optional, labelled diagnostics** (`*.sd`, `*.ci95_low/high`); they are not the floor statistic. The range test is a **floor, not a ceiling** — a labelled CI may be presented alongside it and the human judges.
 - A verdict citing an interval **must label its Uncertainty Axis** (test-item sampling / training initialization / subset selection) and **must not pass a sampling CI off as seed variance**. An interval speaks only for its own axis.
 - The asymmetric-sample "beats range" display guard (n=1 vacuous range) is **Viewer-only derived rendering** — see [`viewer.md`](viewer.md); the recorded `claim` remains the authority.
@@ -460,6 +452,7 @@ This protocol sits **above** the thin `data` field, never inside it; the contrac
 - **Run-artifact consumption:** a node consuming another run's artifacts pins them via its config `data` path + a `data.hashes` entry. The hash lives in a committed record and so **survives the `runs/` gitignore boundary**; there is **no artifact copying into the store**. Reproducing a consuming node requires the artifact to still exist locally (personal single-machine, best-effort).
 - **Mutation / staleness:** old nodes are never rewritten; they keep their original identity. Corrected ratings or a re-audited identity create a **new registry version that `supersedes` the old** — never a rewrite. Staleness is **derived, never stored**; a re-run on corrected data is a new node. Registry mechanics live in [`store.md`](store.md). Principle: **mark, don't rewrite; staleness derived, not stored.**
 - Before fitting, `run` checks the referenced Dataset Version's ratings, split, holdout, and roster pins. `run --all-data` checks every component, including corpus and features. On missing or changed bytes, the run stops before writing a receipt or spending an attempt. `doctor --verify-data` offers the same check for manual execution. This is a point-in-time check, not an immutable data snapshot; keep inputs unchanged while a run is live. Store validation and Viewer refresh never re-hash data components.
+- Use `run --all-data` for decision-critical runs if corpus or features may have been regenerated or overwritten. A matching Dataset Version ID alone does not verify those local bytes.
 
 ## 12. Holdout / support norms (entrypoint-side `require()`)
 

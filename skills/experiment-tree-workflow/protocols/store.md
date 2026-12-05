@@ -23,7 +23,7 @@ Use **one directory per Experiment Node**. The freeze boundary is per-node, and 
 ├── src/                   experiment code, structure free
 ├── data/                  thin-referenced datasets: small identity files committed, large corpora gitignored
 ├── experiments/           the node store — topology authority (committed)
-│   └── n012-ridge-l2/     one directory per Experiment Node
+│   └── <node-id>/         one directory per Experiment Node
 │       ├── config.yaml    Frozen Config, fixed at running
 │       ├── node.yaml      node record
 │       └── patch.diff     only when the tree was dirty
@@ -32,7 +32,7 @@ Use **one directory per Experiment Node**. The freeze boundary is per-node, and 
 ├── datasets/              Dataset Version registry (committed)
 │   └── <slug>-v<N>.yaml
 └── runs/                  gitignored execution outputs
-    └── n012-ridge-l2/     metrics.json, artifacts/, run.log, run.err.log
+    └── <node-id>/         metrics.json, artifacts/, run.log, run.err.log
 ```
 
 Rules:

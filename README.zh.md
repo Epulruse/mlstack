@@ -101,5 +101,6 @@ uv pip install --python .venv\Scripts\python.exe -e ".[viewer]"
 - **测试**（stdlib unittest）：`.venv\Scripts\python.exe -m unittest discover -s tests -v`
 - **重建** bundle + 清单 + dogfood 实例：`.venv\Scripts\mlstack.exe build`（或激活环境后 `mlstack build`）
 - **漂移门：** `.venv\Scripts\mlstack.exe build --check`
+- **推送前检查：** 每个克隆执行一次 `git config --local core.hooksPath .githooks`（已有 hook 配置时先合并）。推送 `main` 或 `v<version>` 标签时，已跟踪文件必须与待推送提交一致，生成文件必须同步，版本标签须匹配 `pyproject.toml`。这项本地检查不代替测试或 CI。
 - **依赖包络：stdlib + PyYAML + Textual——别无其他。** 校验器只用 stdlib + PyYAML；Textual 供 Viewer 使用。
 - **不要往系统 Python 里 pip 装包**——它由 uv 托管且受 PEP-668 外部管理。所有安装都经 `uv` 进 `.venv`。

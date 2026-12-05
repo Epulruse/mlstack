@@ -173,8 +173,8 @@ Set and project facts). It never executes anything. See [contract.md](contract.m
 - **Design the comparison.** Before running, name the **Estimand** (population, unit, effect,
   conditioning) and caliber (existence or deployment). For each main readout, specify a
   discriminating **Null** and its assumptions, the **Comparison Form**, direction, and
-  uncertainty clustered at or above the target unit. Use [NULLS.md](methodology/NULLS.md)
-  when choosing a readout, comparison form, or reference value.
+  uncertainty clustered at or above the target unit. Record these choices with the
+  [null template](methodology/NULLS.md).
 - **Pair the intervention with a control and declare an Isolation Level.** Strict isolation
   permits a single-factor claim; partial isolation requires listing co-changes and limits the
   claim to the combined intervention; exploratory supports only a worth-continuing judgement.
@@ -225,13 +225,9 @@ read-only evidence lens; see [viewer.md](viewer.md)).
 - `prune` and `merge` require `confirmed` evidence **or** an explicit recorded `override`
   statement that the human is deciding against the data — **human judgement, not data**.
 - The human may always cross the bar, provided it is recorded.
-- **Deterministic heads are directional-only by design** (`seed_semantics: deterministic`,
-  e.g. an analytic fit): they can never reach `claim: confirmed` — the ≥2 independent `init`
-  replicates + delta>range floor is unreachable by design. Clustered sampling-axis intervals
-  are labelled diagnostics, **not a confirmation route**; such nodes report directional
-  evidence, and confirmation requires genuinely stochastic `init` replicates
-  ([contract.md](contract.md) §2). A `prune`/`merge` resting on deterministic evidence
-  therefore uses the recorded `override` path (human judgement), as the bar already requires.
+- `confirmed` grades [training reproducibility](contract.md#evidence-floor--uncertainty-axes),
+  not population inference. Use the recorded `override` path when a `prune` or `merge`
+  rests only on evidence from deterministic fits.
 
 **The human picks action + targets and grants allowance**, or explicitly delegates those choices
 to the driving agent for a specified study. Under delegation the driving agent names the nodes,
@@ -314,8 +310,7 @@ Frozen Config and pinned inputs. **Never in-place `git checkout`** under a runni
 **Entrypoint evolution across nodes.** Prefer a **per-node entrypoint** so later code changes
 never disturb an earlier node's reproduction. A **shared entrypoint must keep
 backward-compatible branches**: every earlier node's anchor sha + `patch.diff` must still
-reproduce its run — e.g. adding a relative-gate branch while preserving the earlier node's
-absolute-gate path (the dogfood precedent). Evolving a shared entrypoint in place without
+reproduce its run. Evolving a shared entrypoint in place without
 preserving the old path breaks safe reproduction ([store.md](store.md)); when in doubt, fork
 the entrypoint for the new node.
 

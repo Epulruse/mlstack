@@ -39,10 +39,8 @@ Prior shapes: heavy noise → probabilistic targets with down-weighting; misalig
 alignment loss or latent time shift; biased exposure → model the observation process.
 
 **Measurement invariance**
-Which label transformations are nuisances — and therefore what is actually reliable.
-Prior shapes: rater scale drift → trust only relative order; multiple annotators →
-distributional targets rather than point targets.
-This prior varies greatly across tasks; check this task's tested records first.
+Name the transformations that should preserve the target quantity and those that change
+it. Consult this task's evidence before imposing an invariance.
 
 **Data regime and independence structure**
 Effective sample size = number of independent units, not row count. Nesting hierarchy;
@@ -90,7 +88,7 @@ The menu below is a starting point; derive the actual list on the spot:
 | Cost | Deployment constraints |
 
 Write down which dimensions this task selects and why, plus each dimension's primary readout
-and comparison form (take them from `NULLS.md`).
+and comparison form (record each with the [null template](NULLS.md)).
 
 **Dimensions do not substitute for one another.** An improvement on one dimension is not
 evidence that another has not degraded.
@@ -142,11 +140,8 @@ it holds, and whether the current data can independently recover the information
 Falsifiability is a testing property of a hypothesis; constraint strength is a model-design
 decision. Do not define one in terms of the other.
 
-**The highest use of a hard constraint is to make the failure mode unrepresentable.**
-Shape: decompose the output into a base branch and a residual branch; force the residual to
-zero mean and stop-gradient the base branch. The residual branch mathematically cannot change
-the base value, so it cannot manufacture a two-sided trade-off. This is cleaner than a loss
-penalty because it removes the trade-off from the representable set.
+For a hard constraint, state which outcomes it rules out by construction and verify that
+those outcomes are outside the intended solution space.
 
 ---
 
