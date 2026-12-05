@@ -10,7 +10,7 @@ Outputs (generated — never hand-edit):
   (a) skills/experiment-tree-workflow/ — self-contained plugin skill bundle:
       SKILL.md + protocols/ + scripts/ copied verbatim from templates (Codex
       drops symlinks on install; the bundle references nothing outside itself).
-  (b) skills/mlstack-init/SKILL.md and skills/multi-model-consult/ — flat or
+  (b) skills/workflow-orientation/, skills/mlstack-init/SKILL.md and skills/multi-model-consult/ — flat or
       directory-form skill templates copied verbatim as self-contained bundles.
   (c) Root dogfood instance: protocols/ (including the methodology references),
       scripts/ (validator and Viewer bundle),
@@ -53,7 +53,7 @@ KEYWORDS = [
 AGENT_PLUGINS_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 ANTIGRAVITY_SCHEMA = "https://antigravity.google/schemas/v1/plugin.json"
 
-SKILL_DIRS = ("experiment-tree-workflow", "mlstack-init", "multi-model-consult")
+SKILL_DIRS = ("experiment-tree-workflow", "workflow-orientation", "mlstack-init", "multi-model-consult")
 ROOT_SCRIPTS = ("validate.py", "run_workflow.py", "run_receipts.py", "viewer.py", "viewer_i18n.py", "viewer_graph.py", "viewer_graph.html")
 SEED_ROOT_FILES = ("AGENTS.md", "CLAUDE.md", "GLOSSARY.md")
 PROJECT_SKILL_COPIES = (

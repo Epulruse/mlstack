@@ -48,6 +48,9 @@ python scripts/validate.py
 ## 5. Report
 
 - List files **written** vs **skipped (already present)**.
+- After initialization succeeds, proactively offer a short human-language orientation:
+  “工作流已经初始化。要不要我先用人话解释一下流程、角色和术语，再开始第一次实验？”
+  If the user agrees, invoke `workflow-orientation`; do not dump the explanation without asking.
 - Offer the optional per-harness plugin installs — the scaffolded repo works without any of them; the plugin is discoverability sugar, and the plain instruction "read `protocols/workflow.md` and follow it" always drives the workflow:
   - Claude Code: `claude plugin marketplace add Epulruse/mlstack` then `claude plugin install mlstack@mlstack`
   - Codex: `codex plugin marketplace add Epulruse/mlstack`, then install/enable `mlstack` in `/plugins`

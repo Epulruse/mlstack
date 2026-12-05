@@ -68,7 +68,8 @@ VERSIONED_MANIFESTS = (
 )
 CONSULT_BUNDLE_FILES = ("SKILL.md", "scripts/consult.py")
 EXPECTED_OUTPUTS = (
-    ["skills/experiment-tree-workflow/SKILL.md", "skills/mlstack-init/SKILL.md"]
+    ["skills/experiment-tree-workflow/SKILL.md", "skills/workflow-orientation/SKILL.md",
+     "skills/mlstack-init/SKILL.md"]
     + [f"skills/multi-model-consult/{n}" for n in CONSULT_BUNDLE_FILES]
     + [f"skills/experiment-tree-workflow/protocols/{n}" for n in PROTOCOL_DOCS]
     + [f"skills/experiment-tree-workflow/scripts/{n}" for n in HELPER_SCRIPTS]
@@ -299,8 +300,8 @@ class BuildTests(unittest.TestCase):
         # Explicit array must cover all four shipped bundles.
         self.assertEqual(
             plugin["skills"],
-            ["./skills/experiment-tree-workflow", "./skills/mlstack-init",
-             "./skills/multi-model-consult"],
+            ["./skills/experiment-tree-workflow", "./skills/workflow-orientation",
+             "./skills/mlstack-init", "./skills/multi-model-consult"],
         )
         marketplace = json.loads(
             (ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8")
@@ -320,6 +321,7 @@ class BuildTests(unittest.TestCase):
     def test_skill_frontmatter_portable_core(self):
         cases = (
             (ROOT / "skills" / "experiment-tree-workflow" / "SKILL.md", "experiment-tree-workflow"),
+            (ROOT / "skills" / "workflow-orientation" / "SKILL.md", "workflow-orientation"),
             (ROOT / "skills" / "mlstack-init" / "SKILL.md", "mlstack-init"),
             (ROOT / "skills" / "multi-model-consult" / "SKILL.md", "multi-model-consult"),
             (ROOT / ".agents" / "skills" / "experiment-tree-workflow" / "SKILL.md", "experiment-tree-workflow"),
@@ -346,6 +348,18 @@ class BuildTests(unittest.TestCase):
         body = path.read_text(encoding="utf-8")
         self.assertIn("Never** default/always-on", body)
         self.assertIn("Never silently substitute", body)
+
+    def test_orientation_is_progressive_and_init_offers_it(self):
+        orientation = (ROOT / "skills" / "workflow-orientation" / "SKILL.md").read_text(encoding="utf-8")
+        positions = [orientation.index(marker) for marker in (
+            "## The teaching contract", "## Disclosure order", "### 1. The one-minute picture",
+            "### 2. One experiment as a story", "### 3. Terms when they become useful",
+            "## Finish well")]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("natural language", _frontmatter(ROOT / "skills" / "workflow-orientation" / "SKILL.md")["description"])
+        init_body = (ROOT / "skills" / "mlstack-init" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("workflow-orientation", init_body)
+        self.assertIn("do not dump the explanation", init_body)
         self.assertIn("## Synthesis (driving agent fills)",
                       (ROOT / "skills" / "multi-model-consult" / "scripts"
                        / "consult.py").read_text(encoding="utf-8"))

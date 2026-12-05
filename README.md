@@ -48,7 +48,7 @@ Notes:
 - **Pick one route per harness.** Plugin install and `npx skills add` are exclusive — installing both leaves you with every skill twice.
 - Codex has no non-interactive `plugin install` subcommand; use the `/plugins` browser. Grok requires `--trust` (without it the install warns and stops).
 - `npx skills` needs Node ≥ 22.20 and repo access; it copies editable skill files (update manually with `npx skills update`).
-- The plugin ships three skills: `experiment-tree-workflow` (self-contained workflow bundle), `mlstack-init` (in-agent initializer), and `multi-model-consult` (gated multi-model advisory consult). Installing the plugin is **never required** — see the substrate guarantee below.
+- The plugin ships four skills: `experiment-tree-workflow` (workflow bundle), `workflow-orientation` (plain-language onboarding), `mlstack-init` (in-agent initializer), and `multi-model-consult` (gated multi-model advisory consult). Installing the plugin is **never required** — see the substrate guarantee below.
 
 **`multi-model-consult`** queries several models in parallel for diverse perspectives — experiment-result interpretation, experiment-code audit, or next-experiment suggestions. It is **strictly gated**: it runs only on an explicit request, or when the workflow is observably stuck (debug cap reached, repeated hypothesis failures with no viable continuation, or allowance exhausted with no viable continuation). Never always-on, never routine per node; its read-only delegates produce **advisory** input only — the human still decides at the Branch Decision Point. It ships with the **plugin install**, not with `mlstack init`, and the workflow is fully drivable without it. On first use it initializes a persisted, editable roster config — **`.mlstack/consult.json`** (committed, no secrets): the agent detects available harness CLIs, asks which harnesses and which models to consult (one harness may run several models in parallel), validates availability, and writes the config; reconfiguring later is a conversational edit of that JSON. Models are selected **per invocation only** — the consult never modifies a called harness's own configuration, and a missing or silently substituted model fails loud rather than being replaced.
 
@@ -71,7 +71,7 @@ Notes:
 mlstack/
 ├── src/mlstack/              # Python CLI (init, build) — hand-written
 │   └── templates/            # CANONICAL source: protocols/, scripts/, seed/, skills/
-├── skills/                   # GENERATED plugin bundles: experiment-tree-workflow/, mlstack-init/, multi-model-consult/
+├── skills/                   # GENERATED plugin bundles: experiment-tree-workflow/, workflow-orientation/, mlstack-init/, multi-model-consult/
 ├── plugin.json               # GENERATED — Agent Plugins v1 (Codex / Grok / Qwen native)
 ├── .claude-plugin/           # GENERATED — plugin.json + marketplace.json (Claude native; Codex/Grok compat; Qwen convert; agy import)
 ├── gemini-extension.json     # GENERATED — Gemini CLI extension

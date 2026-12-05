@@ -48,7 +48,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 - **每个 harness 只选一条路线。** 插件安装与 `npx skills add` 互斥——两个都装会让每个技能出现两份。
 - Codex 没有非交互的 `plugin install` 子命令；请用 `/plugins` 浏览器。Grok 需要 `--trust`（不带时安装会警告并停止）。
 - `npx skills` 需要 Node ≥ 22.20 与仓库访问；它复制可编辑的技能文件（用 `npx skills update` 手动更新）。
-- 插件附带三个技能：`experiment-tree-workflow`（自包含工作流）、`mlstack-init`（agent 内初始化器）、`multi-model-consult`（按需触发的多模型咨询）。安装插件**不是必需的**。
+- 插件附带四个技能：`experiment-tree-workflow`（工作流）、`workflow-orientation`（人话入门解释）、`mlstack-init`（agent 内初始化器）、`multi-model-consult`（按需触发的多模型咨询）。安装插件**不是必需的**。
 
 **`multi-model-consult`** 并行询问多个模型以获取多元视角——实验结果解读、实验代码审计、或下一轮实验建议。它**严格门控**：只在明确请求时，或工作流可观察地卡住时（调试上限触顶、重复假设失败且无可行延续、或配额耗尽且无可行延续）运行。绝不常开、绝不按节点例行触发；其只读委托只产出**咨询性**输入——最终仍由人类在分支决策点（Branch Decision Point）拍板。它随**插件安装**附带，而非 `mlstack init`；没有它工作流照样完整可驱动。首次使用时会初始化一份持久化、可编辑的名册配置——**`.mlstack/consult.json`**（入库、无密钥）：agent 探测可用的 harness CLI，询问要咨询哪些 harness、哪些模型（一个 harness 可并行跑多个模型），验证可用性后写入配置；日后重新配置就是对该 JSON 的对话式编辑。模型选择**仅限单次调用**——咨询绝不修改被调用 harness 自身的配置；模型缺失或被静默替换时会响亮报错，而不是被顶替。
 
@@ -71,7 +71,7 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 mlstack/
 ├── src/mlstack/              # Python CLI (init, build) — hand-written
 │   └── templates/            # CANONICAL source: protocols/, scripts/, seed/, skills/
-├── skills/                   # GENERATED plugin bundles: experiment-tree-workflow/, mlstack-init/, multi-model-consult/
+├── skills/                   # GENERATED plugin bundles: experiment-tree-workflow/, workflow-orientation/, mlstack-init/, multi-model-consult/
 ├── plugin.json               # GENERATED — Agent Plugins v1 (Codex / Grok / Qwen native)
 ├── .claude-plugin/           # GENERATED — plugin.json + marketplace.json (Claude native; Codex/Grok compat; Qwen convert; agy import)
 ├── gemini-extension.json     # GENERATED — Gemini CLI extension
