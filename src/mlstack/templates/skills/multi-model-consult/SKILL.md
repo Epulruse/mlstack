@@ -1,6 +1,6 @@
 ---
 name: multi-model-consult
-description: Gated multi-model advisory consultation for the Experiment Tree workflow. Invoke ONLY when (a) the user explicitly asks for multi-model perspectives/consultation, or (b) an observable stuck criterion holds - debug cap reached (4th consecutive debug node / forced BDP), >=2 consecutive hypothesis failures on a branch with no viable continuation, or Run Allowance exhausted with no viable continuation. Never always-on, never routine per node. Parallel read-only delegates, one per configured (harness, model) pair from .mlstack/consult.json, via the bundled scripts/consult.py CLI route (primary) or harness-native subagents with per-delegate model selection; the driving agent synthesizes. Advisory only - BDP and human Decision authority unchanged.
+description: Gated multi-model advisory consultation for the Experiment Tree workflow. Invoke ONLY when (a) the user explicitly asks for multi-model perspectives/consultation, or (b) an observable stuck criterion holds - debug cap reached (4th consecutive debug node / forced BDP), >=2 consecutive hypothesis failures on a branch with no viable continuation, or Run Allowance exhausted with no viable continuation. Never always-on, never routine per node. Delegate read-only work in parallel through the active control plane's native agent delegation where available; scripts/consult.py is the fallback when no native route exists. The driving agent synthesizes. Advisory only - BDP and human Decision authority unchanged.
 ---
 
 # Multi-model consult (gated, advisory)
@@ -26,7 +26,25 @@ Invoke **ONLY** when one of these holds:
 loop. If you cannot point to the evidence for a criterion, it does not hold — continue the
 loop or ask the human. State which gate fired (and its evidence) before launching delegates.
 
-## 2. Roster — persisted config, first-use init
+## 2. Choose the delegation route
+
+Use the user's active **control plane** if it supports native agent-to-agent delegation
+(for example, Herdr). Follow its local instructions to discover agents and verify their
+identities, availability, and access to the project. Use the agents or models the user
+named; if unspecified, show the available choices and ask whom to consult. Use the plane's
+native delegation to send the same read-only brief (§4) in parallel. This route needs
+neither `.mlstack/consult.json` nor a headless CLI.
+
+Without a delegating control plane, use harness-native subagents if the harness can honor
+the user's requested model for each delegate. Use `scripts/consult.py` (§3) only when
+neither native route is available. If the user is using a delegating control plane but
+this session cannot access it, report that blocker rather than taking the CLI route.
+Do the same for an unavailable or unverifiable delegate; do not substitute a model.
+
+Keep the reviewed checkout unchanged while delegates work. Select models through native
+routing or per-invocation flags; never edit a called harness's own configuration.
+
+## 3. CLI fallback — roster and invocation
 
 The roster lives in the project's **`.mlstack/consult.json`** — committed, editable,
 **no secrets** (auth rides on each CLI's existing sign-in):
@@ -68,15 +86,9 @@ some models bill usage credits without consent in headless mode (e.g. claude `fa
 surface that when the user names them. The config is **setup, not run state**: consult
 runs themselves persist nothing (§5).
 
-## 3. Transport routes
+### Invoke the fallback
 
-**HARD RULE: never modify a called harness's configuration** (`~/.claude` settings,
-`~/.codex/config.toml`, `~/.qwen/settings.json`, …). Model selection is **per-invocation
-flags only** — the script encodes the same rule.
-
-**Primary — bundled `scripts/consult.py` CLI route (configured roster).** The only pure
-per-invocation path from Qwen Code (its native delegates carry no model selection —
-research-verified). Invoke the script next to this SKILL.md **by absolute path**:
+Invoke the script next to this SKILL.md **by absolute path**:
 
 ```
 python <this-skill-dir>/scripts/consult.py --brief <brief-file> [--config PATH] [--timeout 300] [--cwd <repo-root>]
@@ -93,15 +105,6 @@ python <this-skill-dir>/scripts/consult.py --brief <brief-file> [--config PATH] 
   answered; non-zero otherwise. Missing/invalid config → exit 2, first-use init (§2).
 - Write the brief to a scratch file **outside the store** (e.g. the OS temp dir), pass its
   path, delete it afterwards. The consult itself persists no state.
-
-**Alternative — harness-native cross-model subagents**, ONLY when the harness supports
-**per-delegate model selection matching the configured roster** (e.g. Claude Code's Agent
-tool `model` parameter — aliases only). Qwen Code's native `codex`/`claude-code` delegates
-do **not** honor a per-model roster → use `consult.py` there. Give every delegate the same
-brief (§4) plus the read-only instruction, launch **in parallel**, and do not edit the
-checkout while delegates review it. Verify each result against the evidence as it arrives.
-
-If neither route can reach a roster member: report the blocker; do not substitute.
 
 ## 4. Briefs — three use cases
 
@@ -145,6 +148,6 @@ repo-relative to the project store.
 - Present: the perspectives, **agreements/disagreements**, and **recommended actions**.
 - **Advisory only.** Perspectives feed the BDP checklist item "Consult perspectives"; the
   human still picks action + targets and grants allowance. **Decision authority unchanged.**
-- **Zero persistence, no new record kinds.** Adopted conclusions are cited into node
+- **No consult state in the store, no new record kinds.** Cite adopted conclusions in node
   `analysis` / Decision `evidence` prose as usual, with attribution (e.g. "per multi-model
   consult, claude:sonnet perspective").

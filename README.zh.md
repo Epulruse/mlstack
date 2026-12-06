@@ -50,7 +50,9 @@ uvx --from git+https://github.com/Epulruse/mlstack mlstack init
 - `npx skills` 需要 Node ≥ 22.20 与仓库访问；它复制可编辑的技能文件（用 `npx skills update` 手动更新）。
 - 插件附带四个技能：`experiment-tree-workflow`（工作流）、`workflow-orientation`（人话入门解释）、`mlstack-init`（agent 内初始化器）、`multi-model-consult`（按需触发的多模型咨询）。安装插件**不是必需的**。
 
-**`multi-model-consult`** 并行询问多个模型以获取多元视角——实验结果解读、实验代码审计、或下一轮实验建议。它**严格门控**：只在明确请求时，或工作流可观察地卡住时（调试上限触顶、重复假设失败且无可行延续、或配额耗尽且无可行延续）运行。绝不常开、绝不按节点例行触发；其只读委托只产出**咨询性**输入——最终仍由人类在分支决策点（Branch Decision Point）拍板。它随**插件安装**附带，而非 `mlstack init`；没有它工作流照样完整可驱动。首次使用时会初始化一份持久化、可编辑的名册配置——**`.mlstack/consult.json`**（入库、无密钥）：agent 探测可用的 harness CLI，询问要咨询哪些 harness、哪些模型（一个 harness 可并行跑多个模型），验证可用性后写入配置；日后重新配置就是对该 JSON 的对话式编辑。模型选择**仅限单次调用**——咨询绝不修改被调用 harness 自身的配置；模型缺失或被静默替换时会响亮报错，而不是被顶替。
+**`multi-model-consult`** 会并行请多个模型解读实验结果、审查实验代码，或给出下一步建议。只在你明确提出或工作流确实卡住时才运行。其他 Agent 只读、只给建议，分支决策仍由你来做。这个技能随插件安装，`mlstack init` 不会安装它。
+
+优先用当前控制平面（如 Herdr）原生委派，其次用能指定模型的 harness 子代理。两条原生路径都不可用时，才使用 `consult.py` 和项目里的 `.mlstack/consult.json` 名册。技能不会修改被调用工具的设置，也不会擅自替换不可用的模型。
 
 ## 日常使用
 

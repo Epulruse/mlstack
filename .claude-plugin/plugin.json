@@ -1,6 +1,6 @@
 {
   "name": "mlstack",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Experiment Tree ML research workflow: an experiment lineage DAG steered by the human at Branch Decision Points, with a thin execution contract, write-time validator, and read-only TUI viewer.",
   "author": {
     "name": "Epulruse"
