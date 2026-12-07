@@ -160,7 +160,8 @@ Set and project facts). It never executes anything. See [contract.md](contract.m
 
 ### 2. Propose (proposer)
 
-- Consume **current best together with its Comparable Set definition**.
+- Read **current best together with its Comparable Set definition**. The set bounds the
+  ranking, not what you can propose.
 - Draft candidate child nodes as `planned`: a config draft + hypothesis/derivation per the
   [contract.md](contract.md) writing norms (a child's `hypothesis` states the expected effect
   and its direction; its `derivation` says which parent reading it builds on).
@@ -170,6 +171,11 @@ Set and project facts). It never executes anything. See [contract.md](contract.m
   `partial` / `gap`). Declare which dimensions the intervention should move and which it
   might damage (**Protection Surfaces**). Use the still-applicable effect-size history to
   decide whether the run is worth its budget.
+- **Justify a follow-up after a negative result by what it can answer.** Name the open
+  question and explain how its answer would change the next decision. The follow-up can be
+  worth its budget even if none of the previous readouts improved. If it keeps a shared
+  assumption that existing evidence calls into question, also present an option that
+  changes that assumption. That option may be outside the current Comparable Set.
 - **Design the comparison.** Before running, name the **Estimand** (population, unit, effect,
   conditioning) and caliber (existence or deployment). For each main readout, specify a
   discriminating **Null** and its assumptions, the **Comparison Form**, direction, and
