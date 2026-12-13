@@ -90,7 +90,9 @@ class RunWorkflowTests(unittest.TestCase):
         self.assertIn("ratings.csv", error)
         self.assertIn("SHA256 mismatch", error)
         self.assertFalse(self.out.exists())
-        self.assertEqual(self.recovery()["decision"]["used"], 0)
+        self.assertEqual(self.recovery()["decision"]["completed"], 0)
+        self.assertEqual(self.recovery()["decision"]["reserved"], 1)
+        self.assertEqual(self.recovery()["decision"]["available"], 0)
         ratings.write_bytes(original)
         self.call("run", NODE)
 
@@ -188,7 +190,7 @@ while not (Path('runs') / other.name / 'fitting').exists():
                         process.communicate(timeout=20)
         report = json.loads(self.call("resume", "--json").stdout)
         self.assertEqual(report["decision"]["reserved"], 2)
-        self.assertEqual(report["decision"]["unreserved"], 0)
+        self.assertEqual(report["decision"]["available"], 0)
         self.assertEqual({node["state"] for node in report["nodes"]}, {"ready_to_seal"})
 
     def test_finished_peer_does_not_require_sealing_before_independent_fit(self):
@@ -198,14 +200,15 @@ while not (Path('runs') / other.name / 'fitting').exists():
         self.call("run", peer)
         self.assertFalse((self.directory / "receipt.json").exists())
 
-    def test_unknown_peer_attempt_blocks_admission(self):
+    def test_reserved_peer_without_started_run_does_not_block_admission(self):
         self.approve()
         peer = self.approve_peer()
         (self.root / "runs" / peer).mkdir(parents=True)
-        self.assertIn("reconcile running node", self.call("run", NODE, expected=2).stderr)
-        self.assertFalse(self.out.exists())
+        result = json.loads(self.call("run", NODE).stdout)
+        self.assertEqual(result["state"], "ready_to_seal")
+        self.assertEqual(self.recovery()["decision"]["reserved"], 2)
 
-    def test_pending_attempt_from_older_decision_is_not_a_parallel_peer(self):
+    def test_running_peer_from_older_decision_blocks_admission(self):
         self.approve()
         self.call("run", NODE)
         peer = self.approve_peer()
@@ -218,15 +221,20 @@ while not (Path('runs') / other.name / 'fitting').exists():
                                encoding="utf-8")
         self.assertIn(f"reconcile running node {NODE}", self.call("run", peer, expected=2).stderr)
 
-    def test_concurrent_launches_cannot_start_same_node_twice(self):
+    def test_concurrent_launches_do_not_execute_same_node_twice(self):
         self.approve()
         with subprocess.Popen(self.command("run", NODE), cwd=self.root, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) as first, \
              subprocess.Popen(self.command("run", NODE), cwd=self.root, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) as second:
             results = [(process, *process.communicate(timeout=25)) for process in (first, second)]
-        self.assertEqual(sorted(process.returncode for process, _, _ in results), [0, 2], results)
-        self.assertIn("never rerun", next(stderr for process, _, stderr in results if process.returncode == 2))
+        self.assertIn(sorted(process.returncode for process, _, _ in results), ([0, 0], [0, 2]), results)
+        for process, stdout, stderr in results:
+            if process.returncode == 0:
+                self.assertEqual(json.loads(stdout)["state"], "ready_to_seal")
+            else:
+                self.assertIn("execution lock", stderr)
+        self.assertEqual((self.out / "run.log").read_text(encoding="utf-8").count("synth run"), 1)
 
     def test_smoke_requires_no_store_git_or_viewer(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -347,7 +355,9 @@ else:
         self.assertFalse(self.out.exists())
         self.assertFalse((self.root / "trained").exists())
         self.assertEqual(self.node_path.read_bytes(), before)
-        self.assertEqual(self.recovery()["decision"]["used"], 0)
+        self.assertEqual(self.recovery()["decision"]["completed"], 0)
+        self.assertEqual(self.recovery()["decision"]["reserved"], 1)
+        self.assertEqual(self.recovery()["decision"]["available"], 0)
         (self.root / "dependency.ok").touch()
         self.call("run", NODE)
         self.assertTrue((self.root / "trained").exists())
@@ -365,18 +375,19 @@ else:
         self.assertIn(b"src/new_code.py", (self.out / "patch.diff").read_bytes())
         report = self.recovery()
         self.assertEqual(report["decision"]["reserved"], 1)
-        self.assertEqual(report["decision"]["unreserved"], 0)
+        self.assertEqual(report["decision"]["available"], 0)
         state, = report["nodes"]
         self.assertEqual(state["state"], "ready_to_seal")
         self.assertEqual(state["failed_gates"], ["gate.rmse_budget"])
         self.assertEqual(state["outcome"], "done")
-        self.assertEqual(self.call("run", NODE, expected=2).stderr.count("never rerun"), 1)
+        existing = json.loads(self.call("run", NODE).stdout)
+        self.assertEqual(existing["state"], "ready_to_seal")
         self.call("seal", NODE, expected=2)
         patch = json.loads(self.call("seal", NODE, "--include-patch").stdout)["record_patch"]
         self.assertEqual(set(patch), {"receipt"})
         shutil.rmtree(self.out)
         self.assertEqual(self.recovery()["nodes"][0]["state"], "ready_to_record")
-        self.assertIn("never rerun", self.call("run", NODE, expected=2).stderr)
+        self.assertIn("published result already exists", self.call("run", NODE, expected=2).stderr)
         self.write_node(decision=DECISION_ID, **patch)
         subprocess.run([sys.executable, "-B", str(REPO_ROOT / "scripts/validate.py")], cwd=self.root,
                        check=True, capture_output=True, timeout=30)
@@ -421,7 +432,7 @@ while not Path("child-stop").exists() and time.monotonic() < deadline:
                 self.assertEqual(self.recovery()["nodes"][0]["state"], "running")
                 proc.kill()
                 proc.wait(timeout=5)
-                self.assertEqual(self.recovery()["nodes"][0]["state"], "unknown")
+                self.assertEqual(self.recovery()["nodes"][0]["state"], "ready_to_run")
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -446,16 +457,39 @@ while not Path("child-stop").exists() and time.monotonic() < deadline:
         self.assertEqual(recovered["state"], "unknown")
         self.assertNotIn("record_patch", recovered)
 
-    def test_invalid_contract_result_is_recordable_failure(self):
+    def test_technical_errors_stay_on_the_same_authorized_target(self):
         self.approve()
         self.entrypoint.write_text('''import sys
 from pathlib import Path
 Path(sys.argv[-1], "metrics.json").write_text('{"metrics":{"gate.shape":2}}')
 ''', encoding="utf-8")
-        self.call("run", NODE, expected=1)
-        recovery = self.recovery()["nodes"][0]
-        self.assertEqual(recovery["outcome"], "failed")
-        self.assertIn("must be 0 or 1", recovery["failure"])
+        for _ in range(2):
+            result = json.loads(self.call("run", NODE, expected=2).stdout)
+            self.assertEqual(result["state"], "ready_to_run")
+            report = self.recovery()
+            self.assertEqual(report["decision"]["completed"], 0)
+            self.assertEqual(report["decision"]["reserved"], 1)
+            self.assertEqual(report["decision"]["available"], 0)
+            self.assertEqual(report["nodes"][0]["state"], "ready_to_run")
+
+        self.entrypoint.write_text('''import sys
+from pathlib import Path
+Path(sys.argv[-1], "metrics.json").write_text('{"metrics":{"holdout.rmse":9.0,"gate.shape":0}}')
+''', encoding="utf-8")
+        result = json.loads(self.call("run", NODE).stdout)
+        self.assertEqual(result["state"], "ready_to_seal")
+        self.assertEqual(result["failed_gates"], ["gate.shape"])
+        self.assertFalse((self.out / "attempts").exists())
+        receipt = json.loads(self.receipt.read_bytes())
+        self.assertEqual(receipt["version"], 4)
+        self.assertNotIn("attempt", receipt)
+
+        sealed = json.loads(self.call("seal", NODE, "--include-patch").stdout)
+        self.write_node(decision=DECISION_ID, **sealed["record_patch"])
+        allowance = self.recovery()["decision"]
+        self.assertEqual(allowance["completed"], 1)
+        self.assertEqual(allowance["reserved"], 0)
+        self.assertEqual(allowance["available"], 0)
 
     def test_git_checkout_and_viewer_use_only_published_facts(self):
         shutil.copyfile(REPO_ROOT / "experiments/.gitattributes", self.root / "experiments/.gitattributes")
@@ -504,12 +538,12 @@ Path(sys.argv[-1], "metrics.json").write_text('{"metrics":{"gate.shape":2}}')
     def test_refuses_without_decision_or_remaining_allowance(self):
         self.approve()
         self.write_node(status="running")
-        self.assertIn("latest Decision", self.call("run", NODE, expected=2).stderr)
+        self.assertIn("valid Decision", self.call("run", NODE, expected=2).stderr)
         self.write_node(status="running", decision=DECISION_ID)
         second = self.root / "experiments" / "n002-other"
         second.mkdir()
         (second / "node.yaml").write_text("id: n002-other\nstatus: running\ndecision: d001-launch\n", encoding="utf-8")
-        self.assertIn("Run Allowance exhausted", self.call("run", NODE, expected=2).stderr)
+        self.assertIn("Run Allowance exceeded", self.call("run", NODE, expected=2).stderr)
         self.assertFalse(self.out.exists())
 
 

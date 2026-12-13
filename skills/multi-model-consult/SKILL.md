@@ -1,6 +1,6 @@
 ---
 name: multi-model-consult
-description: Gated multi-model advisory consultation for the Experiment Tree workflow. Invoke ONLY when (a) the user explicitly asks for multi-model perspectives/consultation, or (b) an observable stuck criterion holds - debug cap reached (4th consecutive debug node / forced BDP), >=2 consecutive hypothesis failures on a branch with no viable continuation, or Run Allowance exhausted with no viable continuation. Never always-on, never routine per node. Delegate read-only work in parallel through the active control plane's native agent delegation where available; scripts/consult.py is the fallback when no native route exists. The driving agent synthesizes. Advisory only - BDP and human Decision authority unchanged.
+description: Gated multi-model advisory consultation for the Experiment Tree workflow. Invoke ONLY when (a) the user explicitly asks for multi-model perspectives/consultation, or (b) an observable stuck criterion holds - >=2 consecutive hypothesis failures on a branch with no viable continuation, or no result slot remains for new work and no authorized target remains in progress with a viable continuation. Never always-on, never routine per node. Delegate read-only work in parallel through the active control plane's native agent delegation where available; scripts/consult.py is the fallback when no native route exists. The driving agent synthesizes. Advisory only - BDP and human Decision authority unchanged.
 ---
 
 # Multi-model consult (gated, advisory)
@@ -9,7 +9,7 @@ One parallel round of **read-only** perspectives from several models on an
 experiment question; the **driving agent** integrates them. Plugin-level optional sugar —
 ships with the plugin install, **never** init-scaffolded; the workflow runs identically
 without it (substrate guarantee). Vocabulary authority: the project's `GLOSSARY.md`; loop
-rules: the project's `protocols/workflow.md` (failure kinds / debug cap, BDP checklist).
+rules: the project's `protocols/workflow.md` (technical recovery, allowance, BDP checklist).
 
 ## 1. Gate — check before anything else
 
@@ -17,10 +17,8 @@ Invoke **ONLY** when one of these holds:
 
 - **(a) Explicit human request** for multi-model perspectives / consultation.
 - **(b) Observable stuck criterion** in the experiment loop (cite the evidence):
-  - **Debug cap reached** — a failure lineage is at ≤3 consecutive debug nodes and a 4th
-    would force a BDP (`workflow.md`, "Failure kinds & the debug cap").
   - **≥2 consecutive hypothesis failures** on a branch with **no viable continuation**.
-  - **Run Allowance exhausted** with **no viable continuation**.
+  - **No result slot remains for new work, and no authorized target remains in progress with a viable continuation.**
 
 **Never** default/always-on, **never** routine per node, never to rubber-stamp a healthy
 loop. If you cannot point to the evidence for a criterion, it does not hold — continue the

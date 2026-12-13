@@ -8,6 +8,7 @@ import math
 import os
 import re
 import subprocess
+import shutil
 import sys
 import time
 from contextlib import ExitStack, contextmanager
@@ -169,7 +170,7 @@ def active(path):
 
 
 def atomic_receipt(path, receipt):
-    temporary = path.with_suffix(".tmp")
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.{time.time_ns()}.tmp")
     with temporary.open("x", encoding="utf-8", newline="\n") as stream:
         print(json.dumps(receipt, ensure_ascii=True, allow_nan=False, indent=2), file=stream)
         stream.flush()
@@ -264,7 +265,7 @@ def verify_dataset(root, settings, *, all_data=False, required=False):
     return {"dataset": dataset, "verified": verified, "skipped": skipped}
 
 
-def launch_contract(root, python, entrypoint, config, out, timeout, *, preflight=False):
+def launch_contract(root, python, entrypoint, config, out, timeout, *, preflight=False, log_dir=None):
     result = {"exit_code": None, "failure": None}
     output = out.relative_to(root) if out.is_relative_to(root) else out
     command = [python, str(entrypoint.relative_to(root)), "--config", str(config.relative_to(root)),
@@ -274,8 +275,10 @@ def launch_contract(root, python, entrypoint, config, out, timeout, *, preflight
     env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     python_path = os.environ.get("PYTHONPATH")
     env["PYTHONPATH"] = os.pathsep.join((str(root), python_path)) if python_path else str(root)
+    logs = log_dir or out
+    logs.mkdir(parents=True, exist_ok=True)
     try:
-        with (out / "run.log").open("xb") as stdout, (out / "run.err.log").open("xb") as stderr:
+        with (logs / "run.log").open("wb") as stdout, (logs / "run.err.log").open("wb") as stderr:
             proc = subprocess.run(command, cwd=root, stdout=stdout, stderr=stderr, env=env, timeout=timeout)
     except subprocess.TimeoutExpired:
         result["failure"] = "timeout"
@@ -288,16 +291,23 @@ def launch_contract(root, python, entrypoint, config, out, timeout, *, preflight
     return result
 
 
-def contract(root, python, entrypoint, config, out, timeout):
-    result = launch_contract(root, python, entrypoint, config, out, timeout)
-    result.update(metrics={}, metrics_sha256=None)
-    if result["failure"] is None:
-        try:
-            result["metrics"], result["metrics_sha256"] = metrics(out / "metrics.json")
-        except OSError as exc:
+def contract(root, python, entrypoint, config, out, timeout, *, log_dir=None):
+    result = launch_contract(root, python, entrypoint, config, out, timeout, log_dir=log_dir)
+    process_failure = result["failure"]
+    result.update(metrics={}, metrics_sha256=None, post_metrics_failure=None)
+    try:
+        result["metrics"], result["metrics_sha256"] = metrics(out / "metrics.json")
+    except OSError as exc:
+        if process_failure is None:
             result["failure"] = f"unreadable metrics.json: {exc.strerror or type(exc).__name__}"
-        except (ValueError, RecursionError, WorkflowError) as exc:
+    except (ValueError, RecursionError, WorkflowError) as exc:
+        if process_failure is None:
             result["failure"] = f"invalid metrics.json: {exc}"
+    if result["metrics_sha256"] is not None:
+        result["failure"] = None
+        result["post_metrics_failure"] = process_failure
+    elif process_failure is None:
+        result["failure"] = "metrics.json was not produced"
     return result
 
 
@@ -365,6 +375,16 @@ def latest_decision(root, files):
     return path.stem, record(files, local_path(root, f"decisions/{path.name}"))
 
 
+def decision_by_id(root, files, decision_id):
+    if not isinstance(decision_id, str) or not DECISION_ID.fullmatch(decision_id):
+        raise WorkflowError("running node must reference a valid Decision")
+    path = local_path(root, f"decisions/{decision_id}.yaml")
+    decision = record(files, path)
+    if "id" in decision and decision.get("id") != decision_id:
+        raise WorkflowError("Decision ID differs from its filename")
+    return decision
+
+
 def load_nodes(root, files):
     nodes = {}
     for directory in files.paths(local_path(root, "experiments"), "*", directories=True):
@@ -384,7 +404,7 @@ def run_allowance(root, decision_id, decision, nodes):
         return None
     granted = decision.get("allowance")
     if type(granted) is not int or granted < 1:
-        raise WorkflowError("latest Decision does not grant a valid Run Allowance")
+        raise WorkflowError("Decision does not grant a valid Run Allowance")
     statuses = []
     for node_id, node in nodes.items():
         if node.get("decision") != decision_id:
@@ -393,36 +413,38 @@ def run_allowance(root, decision_id, decision, nodes):
             statuses.append(node_view(root, node_id, node).get("status"))
         except (OSError, ValueError):
             statuses.append("running")
-    used = sum(status in EXECUTED for status in statuses if isinstance(status, str))
+    completed = sum(status in {"done", "pruned"} for status in statuses)
     reserved = statuses.count("running")
     return {"id": decision_id, "action": decision.get("action"), "granted": granted,
-            "used": used, "reserved": reserved, "remaining": granted - used,
-            "unreserved": granted - used - reserved}
+            "completed": completed, "reserved": reserved,
+            "available": granted - completed - reserved}
 
 
 def authorize_run(root, node_id):
     files = FileSnapshot()
-    decision_id, decision = latest_decision(root, files)
+    latest_id, _ = latest_decision(root, files)
     nodes = load_nodes(root, files)
     node = nodes.get(node_id, {})
     if node.get("status") != "running":
         raise WorkflowError("expected an approved node already recorded as running")
-    if decision_id is None or node.get("decision") != decision_id:
-        raise WorkflowError("the running node must reference the latest Decision")
+    decision_id = node.get("decision")
+    decision = decision_by_id(root, files, decision_id)
+    if latest_id is None:
+        raise WorkflowError("the running node has no authorizing Decision")
     targets = decision.get("targets")
     if decision.get("action") not in ("extend", "merge") or not isinstance(targets, list) or node_id not in targets:
         raise WorkflowError("the latest Decision must explicitly authorize this node")
     if node.get("out_dir", f"runs/{node_id}") != f"runs/{node_id}":
         raise WorkflowError("node out_dir must be its canonical runs/<node-id> path")
-    if run_allowance(root, decision_id, decision, nodes)["unreserved"] < 0:
-        raise WorkflowError("Run Allowance exhausted (including reserved running nodes)")
+    if run_allowance(root, decision_id, decision, nodes)["available"] < 0:
+        raise WorkflowError("Run Allowance exceeded by completed and reserved scientific targets")
     for other_id, other in nodes.items():
         if other_id != node_id and other.get("status") == "running":
             previous_output = local_path(root, f"runs/{other_id}")
             if previous_output.exists() or receipt_path(root, other_id).exists():
                 other_state = run_state(root, other_id, other)["state"]
                 if (other.get("decision") != decision_id
-                        or other_state not in {"running", "ready_to_seal", "ready_to_record"}):
+                        or other_state not in {"running", "ready_to_run", "ready_to_seal", "ready_to_record"}):
                     raise WorkflowError(f"reconcile running node {other_id} with resume before executing another node")
     blocking = [finding for finding in scan(root, files=files) if finding.severity == BLOCKING]
     if blocking:
@@ -455,6 +477,64 @@ def artifact_checksums(out, names):
     return checksums
 
 
+def remove_output(path):
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.is_dir():
+        shutil.rmtree(path)
+
+
+def clear_previous_run(out):
+    for name in ("metrics.json", RECEIPT, "run.log", "run.err.log", "patch.diff"):
+        remove_output(out / name)
+
+
+def terminal_result(node_id, decision_id, meta, measured, post_metrics_failure=None,
+                    artifact_sha256=None):
+    return {
+        "version": 4, "node": node_id, "decision": decision_id, "state": "finished",
+        "started_at": meta["started_at"], "finished_at": now(),
+        "anchor": meta["anchor"], "config_sha256": meta["config_sha256"],
+        "patch_sha256": meta["patch_sha256"], "fingerprint": meta["fingerprint"],
+        "exit_code": measured.get("exit_code") if type(measured.get("exit_code")) is int else -1,
+        "failure": None,
+        "post_metrics_failure": post_metrics_failure,
+        "metrics": measured["metrics"], "metrics_sha256": measured["metrics_sha256"],
+        "artifact_sha256": artifact_sha256 or {},
+    }
+
+
+def write_recovered_result(root, node_id, decision_id, out, meta):
+    if not isinstance(meta, dict) or meta.get("state") != "running":
+        raise WorkflowError("running execution metadata is missing")
+    values, checksum = metrics(out / "metrics.json")
+    config = local_path(root, f"experiments/{node_id}/config.yaml").read_bytes()
+    if meta.get("config_sha256") != digest(config):
+        raise WorkflowError("existing metrics cannot be tied to this Frozen Config")
+    patch = b""
+    if meta.get("patch_sha256") is not None:
+        patch_path = out / "patch.diff"
+        if meta.get("version") == 3 and isinstance(meta.get("attempt"), str):
+            patch_path = out / "attempts" / meta["attempt"] / "patch.diff"
+        patch = patch_path.read_bytes()
+        if digest(patch) != meta["patch_sha256"]:
+            raise WorkflowError("recovered code patch does not match its snapshot")
+        if patch_path != out / "patch.diff":
+            (out / "patch.diff").write_bytes(patch)
+    if _fingerprint(config, meta.get("anchor"), patch) != meta.get("fingerprint"):
+        raise WorkflowError("recovered fingerprint does not match its snapshot")
+    measured = {"exit_code": -1, "metrics": values, "metrics_sha256": checksum}
+    post_failure = "runner stopped after metrics were written"
+    settings = record(FileSnapshot(), local_path(root, f"experiments/{node_id}/config.yaml"))
+    try:
+        artifacts = artifact_checksums(out, settings.get("receipt_artifacts", []))
+    except (OSError, ValueError, WorkflowError) as exc:
+        artifacts = {}
+        post_failure = f"artifact verification pending: {exc}"
+    atomic_receipt(out / RECEIPT, terminal_result(node_id, decision_id, meta,
+                                                 measured, post_failure, artifacts))
+
+
 def run(root, args):
     node_id = args.node
     if not NODE_ID.fullmatch(node_id):
@@ -464,68 +544,119 @@ def run(root, args):
         raise WorkflowError("run must target the root of the Git repository")
     relative = f"runs/{node_id}"
     out = local_path(root, relative)
-    sealed = receipt_path(root, node_id)
-    if out.exists() or sealed.exists():
-        raise WorkflowError("run output or sealed receipt already exists; use resume, never rerun this node")
+    published = receipt_path(root, node_id)
+    if published.exists():
+        raise WorkflowError("a published result already exists; use resume and record the receipt")
     lock_path = "runs/.mlstack.lock"
     tracked = git(root, "ls-files", "-z", "--", relative, lock_path)
     ignored = all(git(root, "check-ignore", "-q", path, required=False).returncode == 0
                   for path in (relative + "/", lock_path))
     if tracked.stdout or not ignored:
         raise WorkflowError("run directory and workflow lock must be gitignored and untracked")
-    out.parent.mkdir(exist_ok=True)
-    admission = local_path(root, lock_path)
-    python = interpreter(root, args.python)
-    checked = None
-    checked_inputs = None
-    with ExitStack() as attempt:
-        while True:
-            with admission_lock(admission):
-                if out.exists() or sealed.exists():
-                    raise WorkflowError("run output or sealed receipt already exists; use resume, never rerun this node")
-                decision, config, entrypoint, config_bytes, settings = authorize_run(root, node_id)
-                artifacts = settings.get("receipt_artifacts", [])
-                use_preflight = settings.get("preflight", False)
-                inputs = decision, config_bytes
-                if checked_inputs is not None and inputs != checked_inputs:
-                    raise WorkflowError("Decision or Frozen Config changed during execution preflight")
-                if not use_preflight or checked_inputs is not None:
-                    verify_dataset(root, settings, all_data=args.all_data, required=args.all_data)
-                    anchor, patch = snapshot(root)
-                    if config.read_bytes() != config_bytes:
-                        raise WorkflowError("Frozen Config changed during execution preflight")
-                    out.mkdir()
-                    attempt.enter_context(lock(out / ".active"))
-                    if patch:
-                        (out / "patch.diff").write_bytes(patch)
-                    receipt = {"version": 2, "node": node_id, "decision": decision, "state": "running",
-                               "started_at": now(), "anchor": anchor, "config_sha256": digest(config_bytes),
-                               "patch_sha256": digest(patch) if patch else None,
-                               "fingerprint": _fingerprint(config_bytes, anchor, patch)}
-                    atomic_receipt(out / RECEIPT, receipt)
-                    break
-            checked = preview(root, python, entrypoint, config, args.preflight_timeout, preflight=True)
-            if not checked["ok"]:
-                print_json({"id": node_id, "state": "preflight_failed", "preflight": checked})
-                return 2
-            checked_inputs = inputs
-        receipt.update(contract(root, python, entrypoint, config, out, args.timeout))
-        receipt["artifact_sha256"] = {}
-        if receipt["failure"] is None:
-            try:
-                receipt["artifact_sha256"] = artifact_checksums(out, artifacts)
-            except (OSError, ValueError, WorkflowError) as exc:
-                receipt.update(failure=f"invalid receipt artifact: {exc}", metrics={}, metrics_sha256=None)
-        receipt.update(state="finished", finished_at=now())
-        atomic_receipt(out / RECEIPT, receipt)
-    state = run_state(root, node_id, {"status": "running", "decision": decision})
-    if checked is not None:
-        state["preflight"] = checked
-    print_json(state)
-    if state["state"] != "ready_to_seal":
-        return 2
-    return 1 if receipt["failure"] else 0
 
+    files = FileSnapshot()
+    node = record(files, local_path(root, f"experiments/{node_id}/node.yaml"))
+    if node.get("id") != node_id or node.get("status") != "running":
+        raise WorkflowError("expected an approved node already recorded as running")
+    decision_id = node.get("decision")
+    state = run_state(root, node_id, node)
+    if state["state"] in {"ready_to_seal", "ready_to_record"}:
+        print_json(state)
+        return 0
+    if state["state"] == "unknown":
+        raise WorkflowError(state.get("reason", "target state is unknown; inspect existing evidence"))
+    decision, config, entrypoint, config_bytes, settings = authorize_run(root, node_id)
+    checked = None
+    if settings.get("preflight", False):
+        checked = preview(root, interpreter(root, args.python), entrypoint, config,
+                          args.preflight_timeout, preflight=True)
+        if not checked["ok"]:
+            print_json({"id": node_id, "state": "preflight_failed", "preflight": checked})
+            return 2
+    python = interpreter(root, args.python)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    # Keep the per-node lock through execution, but release the project lock before fitting.
+    # Failed preflight and data checks therefore leave no run directory behind.
+    with ExitStack() as node_lock:
+        with admission_lock(local_path(root, lock_path)):
+            decision, config, entrypoint, config_bytes, settings = authorize_run(root, node_id)
+            verify_dataset(root, settings, all_data=args.all_data, required=args.all_data)
+            if config.read_bytes() != config_bytes:
+                raise WorkflowError("Frozen Config changed during execution preflight")
+
+            anchor, patch = snapshot(root)
+            if config.read_bytes() != config_bytes:
+                raise WorkflowError("Frozen Config changed while capturing the code snapshot")
+            out.parent.mkdir(exist_ok=True)
+            out.mkdir(exist_ok=True)
+            node_lock.enter_context(lock(out / ".active"))
+            state = run_state(root, node_id, node)
+            if state["state"] in {"ready_to_seal", "ready_to_record"}:
+                print_json(state)
+                return 0
+            if state["state"] == "unknown":
+                raise WorkflowError(state.get("reason", "target state is unknown; inspect existing evidence"))
+
+            # A process may have left valid metrics before it stopped. Seal those against
+            # the saved code snapshot instead of fitting again.
+            previous_receipt = out / RECEIPT
+            if previous_receipt.is_file():
+                old, _ = read_json(previous_receipt, "receipt.json", maximum=MAX_RECEIPT)
+                if (isinstance(old, dict) and old.get("node") == node_id
+                        and old.get("decision") == decision_id and old.get("state") == "running"):
+                    try:
+                        write_recovered_result(root, node_id, decision_id, out, old)
+                        recovered = run_state(root, node_id, node)
+                        if recovered["state"] == "ready_to_seal":
+                            print_json(dict(recovered, recovered=True))
+                            return 0
+                    except (OSError, ValueError, RecursionError, WorkflowError):
+                        pass
+
+            clear_previous_run(out)
+            if patch:
+                (out / "patch.diff").write_bytes(patch)
+            metadata = {
+                "version": 4, "state": "running", "node": node_id, "decision": decision_id,
+                "started_at": now(), "anchor": anchor,
+                "config_sha256": digest(config_bytes),
+                "patch_sha256": digest(patch) if patch else None,
+                "fingerprint": _fingerprint(config_bytes, anchor, patch),
+            }
+            atomic_receipt(out / RECEIPT, metadata)
+
+        measured = contract(root, python, entrypoint, config, out, args.timeout)
+        if measured["metrics_sha256"] is None:
+            metadata.update(failure=measured["failure"], exit_code=measured["exit_code"],
+                            last_checked_at=now())
+            atomic_receipt(out / RECEIPT, metadata)
+            result = {"id": node_id, "node_status": "running", "state": "ready_to_run",
+                      "failure": measured["failure"], "run_log": f"runs/{node_id}/run.log",
+                      "run_err_log": f"runs/{node_id}/run.err.log"}
+            if checked is not None:
+                result["preflight"] = checked
+            print_json(result)
+            return 2
+
+        post_failure = measured.get("post_metrics_failure")
+        try:
+            artifacts = artifact_checksums(out, settings.get("receipt_artifacts", []))
+        except (OSError, ValueError, WorkflowError) as exc:
+            artifacts = {}
+            post_failure = f"artifact verification pending: {exc}"
+        atomic_receipt(out / RECEIPT, terminal_result(node_id, decision_id, metadata,
+                                                     measured, post_failure, artifacts))
+
+    result = {"id": node_id, "node_status": "running", "state": "ready_to_seal",
+              "outcome": "done", "receipt": f"runs/{node_id}/{RECEIPT}",
+              "exit_code": measured["exit_code"], "post_metrics_failure": post_failure,
+              "failed_gates": sorted(key for key, value in measured["metrics"].items()
+                                      if key.startswith("gate.") and value == 0)}
+    if checked is not None:
+        result["preflight"] = checked
+    print_json(result)
+    return 0
 
 def run_state(root, node_id, node):
     status = node.get("status")
@@ -540,81 +671,89 @@ def run_state(root, node_id, node):
             receipt = read_published(root, node_id, node, files)
             return dict(result, state="recorded", node_status=effective["status"],
                         receipt=f"experiments/{node_id}/{RECEIPT}", exit_code=receipt["exit_code"],
-                        failure=receipt["failure"], failed_gates=failed_gates(receipt))
+                        post_metrics_failure=receipt.get("post_metrics_failure"),
+                        failed_gates=failed_gates(receipt))
         if status == "running" and published.is_file():
             ref = {"sha256": digest(published.read_bytes())}
             receipt = read_published(root, node_id, {**node, "receipt": ref})
             return dict(result, state="ready_to_record", receipt=f"experiments/{node_id}/{RECEIPT}",
-                        record_patch={"receipt": ref}, remove_fields=["status", *(["out_dir"] if "out_dir" in node else [])],
-                        exit_code=receipt["exit_code"], failure=receipt["failure"], failed_gates=failed_gates(receipt))
+                        record_patch={"receipt": ref}, remove_fields=["status", *( ["out_dir"] if "out_dir" in node else [])],
+                        exit_code=receipt["exit_code"], post_metrics_failure=receipt.get("post_metrics_failure"),
+                        failed_gates=failed_gates(receipt))
         out = local_path(root, f"runs/{node_id}")
-        path = local_path(root, f"runs/{node_id}/{RECEIPT}")
-        if not path.is_file():
-            pending = status == "running" or (out.exists() and status not in tuple(EXECUTED))
-            return dict(result, state="unknown" if pending else "no_receipt",
-                        **({"reason": "no receipt; inspect the existing state before retrying"} if pending else {}))
-        receipt, _ = read_json(path, "receipt.json", maximum=MAX_RECEIPT)
-        result["receipt"] = f"runs/{node_id}/{RECEIPT}"
-        if (not isinstance(receipt, dict) or receipt.get("version") not in (1, 2) or receipt.get("node") != node_id
-                or receipt.get("decision") != node.get("decision")):
-            raise WorkflowError("receipt does not match this node and Decision")
-        if receipt.get("state") == "running":
-            if status == "running" and active(local_path(root, f"runs/{node_id}/.active")):
-                return dict(result, state="running")
-            receipt, _ = read_json(path, "receipt.json", maximum=MAX_RECEIPT)
-            if isinstance(receipt, dict) and receipt.get("state") == "running":
-                raise WorkflowError("no live runner and no final receipt; do not rerun")
-        if not isinstance(receipt, dict) or receipt.get("state") != "finished":
+        path = out / RECEIPT
+        if path.is_file():
+            receipt_data, _ = read_json(path, "receipt.json", maximum=MAX_RECEIPT)
+            if (not isinstance(receipt_data, dict) or receipt_data.get("node") != node_id
+                    or receipt_data.get("decision") != node.get("decision")):
+                raise WorkflowError("receipt does not match this node and Decision")
+            if receipt_data.get("state") == "finished":
+                receipt = terminal_receipt(path.read_bytes(), node_id, node.get("decision"))
+                if receipt["failure"] is not None:
+                    return dict(result, state="ready_to_run", failure=receipt["failure"],
+                                exit_code=receipt["exit_code"], receipt=f"runs/{node_id}/{RECEIPT}")
+                config = local_path(root, f"experiments/{node_id}/config.yaml").read_bytes()
+                if digest(config) != receipt["config_sha256"]:
+                    raise WorkflowError("Frozen Config differs from the execution receipt")
+                if receipt["version"] == 3:
+                    attempt_name = receipt.get("attempt")
+                    if not isinstance(attempt_name, str) or not re.fullmatch(r"attempt-[0-9]{4,}", attempt_name):
+                        raise WorkflowError("legacy receipt has no valid patch reference")
+                    patch_path = out / "attempts" / attempt_name / "patch.diff"
+                else:
+                    patch_path = out / "patch.diff"
+                patch = b""
+                if receipt["patch_sha256"] is not None:
+                    patch = patch_path.read_bytes()
+                    if digest(patch) != receipt["patch_sha256"]:
+                        raise WorkflowError("code patch differs from the execution receipt")
+                if _fingerprint(config, receipt["anchor"], patch) != receipt["fingerprint"]:
+                    raise WorkflowError("fingerprint differs from the execution receipt")
+                values, checksum = metrics(out / "metrics.json")
+                if checksum != receipt["metrics_sha256"] or values != receipt["metrics"]:
+                    raise WorkflowError("metrics differ from the execution receipt")
+                fields = {"status": "done", "config_ref": "config.yaml",
+                          "config_hash": receipt["config_sha256"],
+                          "code_ref": {"sha": receipt["anchor"], "dirty": bool(patch)},
+                          "fingerprint": receipt["fingerprint"], "started_at": receipt["started_at"],
+                          "finished_at": receipt["finished_at"], "decision": receipt["decision"],
+                          "out_dir": f"runs/{node_id}", "metrics": values}
+                result.update(exit_code=receipt["exit_code"],
+                              post_metrics_failure=receipt.get("post_metrics_failure"),
+                              failed_gates=failed_gates(receipt))
+                if patch:
+                    fields["code_ref"]["patch"] = "patch.diff"
+                    result["patch_copy"] = {"from": (f"runs/{node_id}/attempts/{receipt.get('attempt')}/patch.diff"
+                                                       if receipt["version"] == 3 else f"runs/{node_id}/patch.diff"),
+                                             "to": f"experiments/{node_id}/patch.diff"}
+                if status == "running":
+                    if receipt["version"] >= 2:
+                        return dict(result, state="ready_to_seal", outcome="done")
+                    return dict(result, state="ready_to_record", record_patch=fields)
+                if status in EXECUTED:
+                    matches = status in {"done", "pruned"} and all(
+                        node.get(key) == fields[key] for key in ("config_hash", "code_ref", "fingerprint", "metrics"))
+                    if matches and patch:
+                        published_patch = local_path(root, f"experiments/{node_id}/patch.diff")
+                        matches = published_patch.is_file() and published_patch.read_bytes() == patch
+                    return dict(result, state="recorded" if matches else "record_mismatch",
+                                **({"record_patch": fields} if not matches else {}))
+                raise WorkflowError("terminal receipt exists for a node that is not running or executed")
+            if receipt_data.get("state") == "running":
+                if active(out / ".active"):
+                    return dict(result, state="running")
+                failure = receipt_data.get("failure")
+                detail = "previous execution stopped before producing a valid result"
+                if isinstance(failure, str) and failure:
+                    detail = failure
+                return dict(result, state="ready_to_run", failure=detail,
+                            receipt=f"runs/{node_id}/{RECEIPT}")
             raise WorkflowError("unrecognized receipt state")
-        receipt = terminal_receipt(path.read_bytes(), node_id, node.get("decision"))
-        config = local_path(root, f"experiments/{node_id}/config.yaml").read_bytes()
-        if digest(config) != receipt["config_sha256"]:
-            raise WorkflowError("Frozen Config differs from the execution receipt")
-        anchor = receipt["anchor"]
-        if not isinstance(anchor, str) or not re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", anchor):
-            raise WorkflowError("invalid code anchor in receipt")
-        patch = b""
-        if receipt["patch_sha256"] is not None:
-            patch = local_path(root, f"runs/{node_id}/patch.diff").read_bytes()
-            if digest(patch) != receipt["patch_sha256"]:
-                raise WorkflowError("code patch differs from the execution receipt")
-        if _fingerprint(config, anchor, patch) != receipt["fingerprint"]:
-            raise WorkflowError("fingerprint differs from the execution receipt")
-        failure, exit_code = receipt["failure"], receipt["exit_code"]
-        if failure is None:
-            values, checksum = metrics(local_path(root, f"runs/{node_id}/metrics.json"))
-            if exit_code != 0 or checksum != receipt["metrics_sha256"] or values != receipt["metrics"]:
-                raise WorkflowError("metrics or exit status differs from the execution receipt")
-        elif isinstance(failure, str) and failure:
-            values = {}
-        else:
-            raise WorkflowError("unrecognized failure in receipt")
-        fields = {"status": "done" if failure is None else "failed", "config_ref": "config.yaml",
-                  "config_hash": receipt["config_sha256"], "code_ref": {"sha": anchor, "dirty": bool(patch)},
-                  "fingerprint": receipt["fingerprint"], "started_at": receipt["started_at"],
-                  "finished_at": receipt["finished_at"], "decision": receipt["decision"],
-                  "out_dir": f"runs/{node_id}", "metrics": values}
-        result.update(exit_code=exit_code, failure=failure,
-                      failed_gates=sorted(key for key, value in values.items() if key.startswith("gate.") and value == 0))
-        if patch:
-            fields["code_ref"]["patch"] = "patch.diff"
-            result["patch_copy"] = {"from": f"runs/{node_id}/patch.diff", "to": f"experiments/{node_id}/patch.diff"}
         if status == "running":
-            if receipt["version"] == 2:
-                return dict(result, state="ready_to_seal", outcome=fields["status"])
-            return dict(result, state="ready_to_record", record_patch=fields)
-        if isinstance(status, str) and status in EXECUTED:
-            matches = (status == fields["status"] or status == "pruned") and all(
-                node.get(key) == fields[key] for key in ("config_hash", "code_ref", "fingerprint", "metrics"))
-            if matches and patch:
-                copy = local_path(root, f"experiments/{node_id}/patch.diff")
-                matches = copy.is_file() and copy.read_bytes() == patch
-            return dict(result, state="recorded" if matches else "record_mismatch",
-                        **({"record_patch": fields} if not matches else {}))
-        raise WorkflowError("terminal receipt exists for a node that is not running or executed")
+            return dict(result, state="ready_to_run")
+        return dict(result, state="no_receipt")
     except (KeyError, OSError, ValueError, RecursionError, WorkflowError) as exc:
         return dict(result, state="unknown", reason=str(exc))
-
 
 def failed_gates(receipt):
     return sorted(key for key, value in receipt["metrics"].items() if key.startswith("gate.") and value == 0)
@@ -657,7 +796,11 @@ def seal(root, args):
             if receipt["patch_sha256"] is not None:
                 if not args.include_patch:
                     raise WorkflowError("review runs/<node>/patch.diff for private material, then pass --include-patch")
-                patch = local_path(root, f"runs/{node_id}/patch.diff").read_bytes()
+                attempt_name = receipt.get("attempt")
+                patch_path = (local_path(root, f"runs/{node_id}/attempts/{attempt_name}/patch.diff")
+                              if receipt.get("version") == 3 and isinstance(attempt_name, str) else
+                              local_path(root, f"runs/{node_id}/patch.diff"))
+                patch = patch_path.read_bytes()
                 if digest(patch) != receipt["patch_sha256"]:
                     raise WorkflowError("code patch differs from receipt")
                 publish_file(receipt_path(root, node_id, "patch.diff"), patch)

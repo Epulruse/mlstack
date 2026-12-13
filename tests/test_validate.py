@@ -391,7 +391,7 @@ class BlockingGraphTests(_StoreTest):
         self.store.node("n004-x", node_extra={"out_dir": "runs/n999-other"})
         self.assert_blocking("id-agreement")
 
-    def test_debug_cap_fourth_consecutive(self):
+    def test_historical_failed_lineage_has_no_debug_depth_limit(self):
         self.store.baseline()
         self.store.rewrite_decision("d001-init", lambda d: d.update(allowance=20))
         self.store.node("n004-fail", status="failed", parents=["n001-base"],
@@ -401,52 +401,8 @@ class BlockingGraphTests(_StoreTest):
         self.store.node("n007-d3", status="failed", parents=["n006-d2"])
         self.store.node("n008-d4", status="done", parents=["n007-d3"])
         findings = validate.scan(self.root)
-        self.assert_blocking("debug-cap", findings)
-        capped = [f for f in findings if f.rule == "debug-cap"]
-        self.assertEqual([f.record_id for f in capped], ["n008-d4"])
-
-    def test_debug_cap_three_is_allowed(self):
-        self.store.baseline()
-        self.store.rewrite_decision("d001-init", lambda d: d.update(allowance=20))
-        self.store.node("n004-fail", status="failed", parents=["n001-base"],
-                        cfg_extra={"hyperparams": {"seed_semantics": "init", "alpha": 2.0}})
-        self.store.node("n005-d1", status="failed", parents=["n004-fail"])
-        self.store.node("n006-d2", status="failed", parents=["n005-d1"])
-        self.store.node("n007-d3", status="done", parents=["n006-d2"])
-        self.assertNotIn("debug-cap", blocking_rules(validate.scan(self.root)))
-
-    def test_debug_cap_resets_with_new_decision_ref(self):
-        self.store.baseline()
-        self.store.rewrite_decision("d001-init", lambda d: d.update(allowance=20))
-        self.store.node("n004-fail", status="failed", parents=["n001-base"],
-                        cfg_extra={"hyperparams": {"seed_semantics": "init", "alpha": 2.0}})
-        self.store.node("n005-d1", status="failed", parents=["n004-fail"])
-        self.store.node("n006-d2", status="failed", parents=["n005-d1"])
-        self.store.node("n007-d3", status="failed", parents=["n006-d2"])
-        self.store.node("n008-d4", status="done", parents=["n007-d3"], decision="d002-re")
-        self.store.decision("d002-re", targets=["n008-d4"], allowance=3,
-                            evidence=["c001-cmp"])
-        self.assertNotIn("debug-cap", blocking_rules(validate.scan(self.root)))
-
-    def test_debug_cap_resets_with_intervening_decision_timestamp(self):
-        self.store.baseline()
-        self.store.rewrite_decision(
-            "d001-init",
-            lambda d: d.update(allowance=20, created_at="2026-10-31T00:00:00Z"))
-        self.store.node("n004-fail", status="failed", parents=["n001-base"],
-                        created_at="2026-11-01T00:00:00Z",
-                        cfg_extra={"hyperparams": {"seed_semantics": "init", "alpha": 2.0}})
-        self.store.node("n005-d1", status="failed", parents=["n004-fail"],
-                        created_at="2026-11-02T00:00:00Z")
-        self.store.node("n006-d2", status="failed", parents=["n005-d1"],
-                        created_at="2026-11-03T00:00:00Z")
-        self.store.node("n007-d3", status="failed", parents=["n006-d2"],
-                        created_at="2026-11-04T00:00:00Z")
-        self.store.node("n008-d4", status="done", parents=["n007-d3"],
-                        created_at="2026-11-06T00:00:00Z")
-        self.store.decision("d002-re", targets=["n008-d4"], allowance=3,
-                            evidence=["c001-cmp"], created_at="2026-11-05T00:00:00Z")
-        self.assertNotIn("debug-cap", blocking_rules(validate.scan(self.root)))
+        self.assertNotIn("debug-cap", {finding.rule for finding in findings})
+        self.assertNotIn("debug-cap", blocking_rules(findings))
 
 
 class BlockingSchemaTests(_StoreTest):
@@ -861,7 +817,7 @@ class StagingTests(_StoreTest):
 
     def test_running_skips_execution_checks(self):
         self.store.baseline()
-        self.store.node("n004-run", status="running", metrics=_OMIT, decision=None,
+        self.store.node("n004-run", status="running", metrics=_OMIT, decision="d001-init",
                         sha="f" * 40, fingerprint="0" * 64)
         self.assertEqual(validate.scan(self.root), [])
 

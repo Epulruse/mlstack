@@ -97,7 +97,7 @@ The human's act at a **Branch Decision Point**, recorded as a first-class record
 _Avoid_: verdict, approval, conclusion
 
 **Run Allowance**:
-The bounded number of runs a **Decision** grants before the loop must return to a **Branch Decision Point**. Counted in executed **Experiment Nodes** — the unit is runs, not GPU-hours or wall-clock.
+The number of scientific results a **Decision** authorizes. A `running` target reserves one slot; valid metrics complete it. Technical problems are handled in the same target. Negative results and failed Gates still count.
 _Avoid_: budget, quota
 
 **Role**:

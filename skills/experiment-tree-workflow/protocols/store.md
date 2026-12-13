@@ -2,7 +2,7 @@
 
 How the **Experiment Tree** and its **Code Snapshots** are stored and checked. Resolve domain terms in [`GLOSSARY.md`](../GLOSSARY.md).
 
-Sibling protocols: [`workflow.md`](workflow.md) (the loop, **Roles**, **Branch Decision Point** placement, commit-at-BDP step, debug-cap stop trigger), [`contract.md`](contract.md) (the **Execution Contract**, **Frozen Config** field list, writing norms), [`viewer.md`](viewer.md) (the read-only **Viewer**, Findings rendering, conspicuous markers, display suppression), [`packaging.md`](packaging.md) (the `scripts/` command convention and the repo environment).
+Sibling protocols: [`workflow.md`](workflow.md) (the loop, **Roles**, **Branch Decision Point** placement, commit-at-BDP step, allowance and recovery rules), [`contract.md`](contract.md) (the **Execution Contract**, **Frozen Config** field list, writing norms), [`viewer.md`](viewer.md) (the read-only **Viewer**, Findings rendering, conspicuous markers, display suppression), [`packaging.md`](packaging.md) (the `scripts/` command convention and the repo environment).
 
 Operate under these standing conventions:
 
@@ -32,13 +32,13 @@ Use **one directory per Experiment Node**. The freeze boundary is per-node, and 
 ├── datasets/              Dataset Version registry (committed)
 │   └── <slug>-v<N>.yaml
 └── runs/                  gitignored execution outputs
-    └── <node-id>/         metrics.json, artifacts/, run.log, run.err.log
+    └── <node-id>/         metrics.json, artifacts/, logs, receipt.json
 ```
 
 Rules:
 
 - **`runs/` is gitignored wholesale.** Seal execution facts next to the node so readers do not require local run outputs (see [Node record](#3-node-record)).
-- **Out dir ↔ node id is 1:1 and never reused.** Every re-run is a new node.
+- **Out dir ↔ node id is 1:1.** Technical problems are fixed in the same authorized target and workspace; a new scientific run is a new node.
 - **No source copies inside node dirs.** Git is the snapshot mechanism; do not adopt a `source_snapshot/` practice of verbatim `.py` copies.
 - The optional root **`conclusions.md`** is an append-only **Conclusion** ledger convention, **not a record kind** (rules in [`workflow.md`](workflow.md)).
 - **Packaging** artifacts (skill copies, instruction bridges) are deliberately absent from this layout — they belong to [`packaging.md`](packaging.md), not the store.
@@ -105,22 +105,24 @@ The node record (`experiments/nNNN-slug/node.yaml`) carries these fields:
 | `fingerprint` | Advisory dedup key (canonical formula below). |
 | `created_at` / `started_at` / `finished_at` | Timestamps. |
 | `metrics` | Flat map **copied in** from `metrics.json` — not just pointed at. |
-| `out_dir` | Reference to the execution output dir; 1:1 with node id, never reused. |
+| `out_dir` | Reference to the node's ignored execution workspace, `runs/<node-id>/`; reused only for the same authorized target. |
 | `env_snapshot` | Reference; best-effort environment snapshot. |
 | `derivation` | Prose; **mandatory when `parents` is non-empty**. |
 | `decision` | `dNNN` ref to the authorizing **Decision**; set when the node is approved/executed under a Decision. |
 | `analysis` | Agent prose, **mutable**. Exactly one `analysis` field — no separate notes. |
 
-The execution fields above describe the legacy inline form. For new receipt-backed runs the
-agent records `receipt: {sha256: <digest>}` instead, referencing the bytes of `receipt.json`
-beside `node.yaml`. This sealed receipt is the only authority for metrics, Gate results,
-timestamps, execution outcome, hashes and `code_ref`. The node keeps its ID, title, decision,
-analysis and other authored fields. Do not keep inline copies of execution facts or a terminal
-status; readers derive `done`/`failed` (an explicit human `pruned` override remains allowed).
-Keep the receipt, Frozen Config and any reviewed `patch.diff` together in Git. Preserve their
-bytes across checkouts (`experiments/.gitattributes`: mark these three file names `-text`).
-Local predictions, checkpoints, logs and raw `metrics.json` remain in ignored `runs/` and may
-be removed without erasing the sealed result. Old inline records do not need migration.
+The execution fields above describe the legacy inline form. For a new receipt-backed result,
+the agent records `receipt: {sha256: <digest>}` beside `node.yaml`. A sealed successful receipt
+is the authority for metrics, Gate results, timestamps, outcome, hashes and the Code Snapshot.
+The node keeps its ID, title, Decision, analysis and other authored fields. Do not keep inline
+copies of execution facts or a terminal status; readers derive `done` (an explicit human
+`pruned` override remains allowed). A technical problem that produces no valid metrics leaves the node `running`; it can be fixed
+in the same target without creating a terminal receipt or DAG node. Legacy
+failed receipts remain readable. Keep the successful receipt, Frozen Config and any reviewed
+`patch.diff` together in Git. Preserve their bytes across checkouts (`experiments/.gitattributes`:
+mark these three file names `-text`). Local predictions, checkpoints, logs and raw `metrics.json`
+remain in ignored `runs/` and may be removed without erasing the sealed result. Old inline
+records do not need migration.
 
 **`parents` and `hypothesis` live only in the Frozen Config** — single source of truth. Read DAG edges from config; the node record does not duplicate them.
 
@@ -141,12 +143,12 @@ untracked files. Changes to the ledger alone do not make a snapshot dirty.
 
 - A node is **created at proposal time** (`planned`), so a **Branch Decision Point** can point at it before compute is spent.
 - While `planned`, config/hypothesis/title may be **edited in place**. Revise a proposal in place instead of chaining proposals.
-- Once `running`, **identity + config + parents freeze**. Any later config change = a new node with the old one as parent.
+- Once `running`, **identity + config + parents freeze**. Any later config change = a new node with the old one as parent. The Code Snapshot is taken from the execution that produces valid metrics.
 - `title`, `status`, and `analysis` stay mutable after execution; git is the audit trail.
-- **Prune and abandon are statuses, never deletions.** No node is ever removed.
-- **Same-config re-runs and seed-only variants are always new nodes** (`parents: [original]`), never overwriting prior results. Retrying a failed run is a `debug` child, not a second attempt at the same node.
+- **Prune and abandon are statuses, never deletions.** No node is ever removed. Abandon may close a target that was started but stopped before producing a valid result.
+- A new scientific run or seed-only variant is a new node (`parents: [original]`). A technical problem is fixed in the same target: keep it `running`, preserve its workspace, and invoke the runner again. Current logs are written directly under `runs/<node-id>/`; the valid result seals the Code Snapshot used for that execution. No debug child or new Decision is created for a technical problem.
 
-The contract's thin semantics cover only `running → done | failed`; all other transitions are written by the agent, never produced by the contract.
+The runner produces `running → done` only after valid metrics are available. A technical failure leaves the target `running` and its allowance slot reserved; it does not create a terminal `failed` receipt. The agent may abandon the target if it stops without a valid result. Historical failed receipts remain readable.
 
 ### Derived node kind (never stored)
 
@@ -154,11 +156,11 @@ Compute node kind from parents and config; never store it. Fixed priority chain 
 
 1. `draft` — no parents.
 2. `merge` — multiple parents, **always**.
-3. `debug` — parent failed.
+3. `debug` — a historical parent has status `failed`.
 4. `replication` — single parent whose **execution-relevant config subtree** differs from that parent's **only in `seed`** (or not at all).
 5. `improve` — otherwise.
 
-The **execution-relevant subtree** is `entrypoint`, `seed`, `data`, `hyperparams`, `primary_metric`, `env` — **excluding `hypothesis` and `parents`**, which are required config fields that necessarily differ between a parent and its child. Fingerprint equality is the special case where the seed is unchanged. Multi-parent wins over replication, and **multi-parent nodes never fold**; `debug` outranks `replication`. The validator and the **Viewer** use this same corrected test — do not use the original fingerprint-equality replication test.
+The **execution-relevant subtree** is `entrypoint`, `seed`, `data`, `hyperparams`, `primary_metric`, `env` — **excluding `hypothesis` and `parents`**, which are required config fields that necessarily differ between a parent and its child. Fingerprint equality is the special case where the seed is unchanged. Multi-parent wins over replication, and **multi-parent nodes never fold**; `debug` outranks `replication`. This kind remains for historical failed-node lineages; new technical retries stay on their original node. The validator and the **Viewer** use this same corrected test — do not use the original fingerprint-equality replication test.
 
 ---
 
@@ -353,7 +355,7 @@ The validator is a script and cannot physically refuse the agent's write. **Bloc
 
 ### 9.5 Scan scope and lifecycle staging
 
-**Always a full-store scan; no incremental/targeted mode.** Cross-record rules (allowance accounting, fingerprint collisions, registry-id uniqueness, debug sequences, ref resolution) need the whole store anyway, and personal scale is sub-second.
+**Always a full-store scan; no incremental/targeted mode.** Cross-record rules (allowance accounting, fingerprint collisions, registry-id uniqueness, ref resolution) need the whole store anyway, and personal scale is sub-second.
 
 Checks stage by **whether the node has executed**:
 
@@ -368,7 +370,7 @@ Checks stage by **whether the node has executed**:
 
 ### 9.6 The four severity/homing calls
 
-- **Debug cap — BLOCKING.** Writing a **4th consecutive `debug`-kind node in a failure lineage with no intervening Decision** is blocking; the agent must return to the Branch Decision Point. A new Decision after the forced BDP re-authorizes and restarts the count. Advisory would let the agent grind past the unbounded-debug-chain pitfall. The stop trigger itself homes in [`workflow.md`](workflow.md).
+- **Allowance accounting — BLOCKING.** Count completed scientific results (`done`/executed `pruned`) plus `running` targets that reserve a slot. Legacy `failed` and `abandoned` records do not consume a result slot. The rule is defined in [`workflow.md`](workflow.md).
 - **Display-suppression — VIEWER-ONLY.** The derived "beats range" annotation (suppressed unless both compared sides have ≥2 independent replicates; range used = the larger of the two) is a derived rendering rule — derived, never stored, never checked at write. The validator keeps only the machine floor: `claim: confirmed` requires ≥2 independent replicates in `sample` (blocking). The agent's recorded `claim` stays the authority. The rule homes in [`viewer.md`](viewer.md).
 - **`uncertainty_axes` — WELL-FORMEDNESS ONLY, if present.** If present, it must be a **mapping with non-empty string labels** (blocking, required-fields family). **No key/glob-matching check**: a declared glob may legitimately match nothing when a small-support subgroup is omitted under null→omit, so a naive presence check would false-warn. The enforcement surface for undeclared spread keys stays the Viewer's conspicuous **"axis undeclared"** marker; no suffix heuristic. Axis-label truthfulness remains a writing norm, out of scope.
 - **Roster overlap check — DECLINED.** No canonical id-list form is defined in the domain-neutral substrate; the optional declared-train/test-overlap check is dropped. Mandating an id-list shape would drag domain structure into the validator. The entrypoint-side structural `require()` is the primary and stronger mechanism (it checks runtime support, not just declared files). The validator stays **zero-domain-knowledge**; holdout enforcement stays entrypoint-side.
@@ -381,7 +383,7 @@ Checks stage by **whether the node has executed**:
 - **Records:** required fields and valid enums, unique YAML keys, and consistent node ID, directory and output path. References resolve to their records. Metrics are flat, numeric, finite and non-null. The Primary Metric is not a diagnostic count or Gate. Optional `uncertainty_axes` entries have non-empty labels.
 - **Execution:** the Code Snapshot anchor exists, its patch applies, and the config hash and fingerprint recompute. Published receipts must match their recorded checksums and their inputs.
 - **Comparisons:** `sample` and `claim` are required; stored arithmetic is not allowed. Every sampled node belongs to the comparison and is counted once. `confirmed` requires two populated sample groups, successful executions with finite Primary Metric values, and at least two independent `init` replicates. Count each seed once per replication family; a repeat of an ancestor's seed is not independent.
-- **Decisions:** validate targets, action, allowance and evidence references. An explicit human instruction can justify a Decision but is not confirmed evidence. `prune` or `merge` requires a valid `confirmed` Comparison or an explicit override. Executed nodes reference a Decision; the batch stays within its allowance. The fourth consecutive debug node on a failure lineage requires a new Decision.
+- **Decisions:** validate targets, action, allowance and evidence references. An explicit human instruction can justify a Decision but is not confirmed evidence. `prune` or `merge` requires a valid `confirmed` Comparison or an explicit override. Completed results plus reserved `running` targets stay within allowance; technical repair stays within the target's existing reservation.
 - **Data Identity:** the Dataset Version resolves. Registry IDs are unique, required fields are present, `supersedes` resolves, and identity-bearing paths (ratings, splits, holdouts, rosters) exist.
 
 #### Advisory

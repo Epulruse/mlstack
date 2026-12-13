@@ -95,7 +95,7 @@ python <entrypoint> --config experiments/<node-id>/config.yaml --out runs/<node-
 - Run with **working directory = repo root**; keep **all paths repo-relative**.
 - Use **one isolated subprocess per execution**; the agent captures stdout/stderr.
 - The entrypoint **creates the output directory if missing**.
-- The out dir is **1:1 with the node id and never reused**; every re-run is a new node. `runs/` is wholly gitignored (`store.md`).
+- The out dir is **1:1 with the node id**. A technical problem is fixed in that target's workspace; a new scientific run gets a new node. The current logs and `metrics.json` live directly in `runs/<node-id>/`. `runs/` is wholly gitignored (`store.md`).
 
 ### Optional local runner
 
@@ -107,24 +107,27 @@ scaffolded helper with a Python that has PyYAML. The base Execution Contract rem
 | `doctor --preflight <config.yaml> [--timeout 30]` | Run the standard zero-fit mode of a trusted entrypoint. Uses the same launcher, config and Python environment as `run`, without an initialized store or a Decision. |
 | `doctor --verify-data <config.yaml> [--all-data]` | Check the Dataset Version named by `data.dataset` without executing the entrypoint. Report verified and skipped paths. |
 | `doctor --smoke <config.yaml> [--timeout 30]` | Smoke-test a trusted, cheap config without Git, a Decision, or an initialized store. Passes a temporary absolute `--out` outside the project; use entrypoints that accept it. The helper cleans the output; it is **not a sandbox** for the entrypoint and does not undo its side effects. The timeout covers the direct subprocess. |
-| `run <node-id> [--timeout SECONDS] [--preflight-timeout SECONDS]` | Execute an authorized `running` node in its canonical, ignored `runs/<node-id>/` once. Checks Findings, Run Allowance and direct-parent Gates. Independent nodes under the same Decision may execute in parallel. If the Frozen Config declares `preflight: true`, check setup before the attempt. |
+| `run <node-id> [--timeout SECONDS] [--preflight-timeout SECONDS]` | Execute an authorized `running` target in its canonical, ignored `runs/<node-id>/`. Checks Findings, its reserved Run Allowance slot and direct-parent Gates. If a technical error prevents valid metrics, fix the cause and call `run` on the same node. Independent targets under the same Decision may execute in parallel. If the Frozen Config declares `preflight: true`, check setup before fitting. |
 | `seal <node-id> [--include-patch]` | Publish verified bytes to `experiments/<id>/receipt.json` and return a `receipt.sha256` reference for the agent to record. Rechecks the declared local artifact hashes. If dirty, review the local patch and pass `--include-patch` to publish it too. Does not edit YAML or commit. |
-| `resume [<node-id>] --json` | Inspect the Decision and run states: `running` (active runner), `ready_to_seal` (local terminal receipt), `ready_to_record` (sealed receipt awaiting YAML link), or `recorded`. `unknown` means missing, interrupted, or conflicting evidence. Old v1 local receipts may still suggest legacy fields. Never retries or writes. |
+| `resume [<node-id>] --json` | Inspect the Decision's completed, reserved and available result slots plus run states: `ready_to_run`, `running`, `ready_to_seal`, `ready_to_record`, or `recorded`. `unknown` means conflicting or unreadable evidence. Legacy receipts remain readable. Never runs work or writes records. |
 
 Execution commands default to the project's `.venv` when present, otherwise the helper's
-interpreter (`--python` overrides this). The local terminal receipt records outcome, timestamps,
-config hash, Git anchor, fingerprint and successful metrics. After `seal`, use `record_patch`
-and `remove_fields` from its JSON output: retain decision, title and analysis in YAML, but
-remove `status: running` and any `out_dir`. The sealed outcome derives `done` or `failed`.
-A failed Gate is still `done` on successful execution. Run the validator after recording. If the
-runner itself is killed before it records an outcome, a child may still be alive: inspect it
-and its artifacts; the helper will not infer success or retry from `metrics.json` alone.
+interpreter (`--python` overrides this). If a run produces no valid metrics, the node stays
+`running`; `resume` reports `ready_to_run`, and the current logs remain at
+`runs/<node-id>/run.log` and `run.err.log`. Fix the cause and run the same node again. The first
+valid `metrics.json` seals the scientific outcome and the code snapshot that produced it.
+A nonzero exit after that file was written is retained as a post-metrics warning; it does not
+undo the result. After `seal`, use `record_patch` and `remove_fields` from its JSON output:
+retain Decision, title and analysis in YAML, but remove `status: running` and any `out_dir`.
+The sealed outcome derives `done`. A failed Gate is still `done`. Run the validator after
+recording; repair any Finding in place without rerunning the experiment or changing allowance.
+If the runner stops before recording an outcome, inspect the process and its output. When it is
+no longer active, `resume` reports `ready_to_run`; fix the cause and run the same node again.
 
-The project lock protects admission, snapshot capture and the first receipt only. A runner
-waits up to 30 seconds to acquire it. Preflight and fitting happen outside that lock; the
-per-node lock prevents a concurrent attempt or seal for the same node. Independent peers under
-one Decision need not seal each other's receipts before fitting. Parent dependencies, unknown
-attempts and unreconciled runs from another Decision still block admission. The runner does not
+The project lock protects admission and code snapshot capture. The per-node lock prevents two
+processes from running or sealing the same node at once. Independent peers under one Decision
+may fit in parallel and need not seal each other's receipts first. Parent dependencies, unreadable
+state and unreconciled runs from another Decision still block admission. The runner does not
 assign CPU or GPU resources: executors must agree on resource limits and avoid shared writes.
 
 The helper's [scoped snapshot](store.md#code-snapshot-anchor-head-sha--patch) includes
@@ -147,9 +150,8 @@ Both modes use the same Python, repo-root working directory, environment and rep
 `--config`; preflight adds only its mode flag and receives a temporary absolute `--out`, which
 the runner cleans up. It is not a sandbox; use trusted entrypoints. An opted-in `run` preflight
 defaults to a 30-second timeout for the direct subprocess. If it fails, the runner reports
-`preflight_failed` without creating a node's run directory or receipt, or spending a run. The
-node stays as authored (an existing `running` record still reserves its slot). After fixing
-setup, invoke `run` again; no fit was attempted. For legacy entrypoints, omit `preflight: true`
+`preflight_failed` without creating a run workspace or terminal receipt. The authorized node
+keeps its one reserved slot. Repair setup and invoke `run` again on the same node; no fit ran. For legacy entrypoints, omit `preflight: true`
 and keep using the existing contract or `doctor --smoke` with a cheap config.
 
 ### Pinning an earlier execution
@@ -191,11 +193,14 @@ Example:
 - `artifacts/` is **optional** and free-form (checkpoints, plots). Git handling belongs to `store.md`.
 - The agent captures **stdout → `run.log`**, **stderr → `run.err.log`** (split logs).
 
-## 5. Status: done / failed
+## 5. Scientific completion and technical recovery
 
-- **exit 0 + valid `metrics.json` = `done`; anything else = `failed`.**
-- "Valid" does **not** require the primary key: a run whose `metrics.json` lacks the primary key is still `done`. It is excluded from ranking, shows `—` in the comparison table, and draws an **advisory** (`store.md`). Do not judge it `failed` (that poisons the `debug` kind test for its children) and do not refuse the write (that discards the record of compute already spent).
-- Distinguish **crashed-vs-invalid by logs and agent analysis**, not by contract states. Node lifecycle states belong to `store.md` / `workflow.md`.
+- A valid `metrics.json` is the completion marker for the registered measurements and Gates. Write it atomically and only after those values are ready. Keep report rendering, exports, plots and replay checks downstream so they cannot erase an available scientific result.
+- A valid metrics file yields `done`, even if the process exits nonzero afterward. The receipt records the actual exit code and a `post_metrics_failure` detail. The runner verifies and seals the metrics as the result.
+- If the process exits before valid metrics exist, keep the node `running`, fix the cause, and run the same target again. Do not mark the node `failed` or create a `debug` child for a technical problem.
+- "Valid" does **not** require the primary key: a run whose `metrics.json` lacks the primary key is still `done`. It is excluded from ranking, shows `—` in the comparison table, and draws an **advisory** (`store.md`).
+- `failed` remains readable for historical records. The runner does not create a terminal failed receipt when no scientific result exists. If work is stopped without a valid result, the agent may mark the target `abandoned`.
+- Distinguish a negative scientific result from a technical failure: a negative metric or failed Gate is a completed result; a crash or malformed metrics file is repaired within the same authorized target.
 
 ## 6. Reproducibility & environment
 
@@ -338,7 +343,7 @@ if __name__ == "__main__":
     except Exception:
         import traceback
         traceback.print_exc()        # diagnostics -> stderr -> run.err.log
-        sys.exit(1)                  # non-zero = failed; no metrics.json written
+        sys.exit(1)                  # no metrics.json: fix the cause and run this target again
 ```
 
 The synthetic placeholder emits `holdout.all.error`. Set `primary_metric.name` to that key and set `hyperparams.error_limit` to exercise the Gate. `allow_nan=False` makes a stray non-finite value fail before `metrics.json` is written.
@@ -451,7 +456,7 @@ This protocol sits **above** the thin `data` field, never inside it; the contrac
 - **Data Identity** is the machine-comparable bundle of corpus/feature content hashes + rating-file hashes + split/holdout assignments + the evaluation-protocol declaration (panel/mask structure), named by a Dataset Version id. **File identity alone is insufficient**: same files + different split = incomparable (random-row vs family-isolated splits yield fake gains). Protocol difficulty is not identity-by-hashes.
 - **Run-artifact consumption:** a node consuming another run's artifacts pins them via its config `data` path + a `data.hashes` entry. The hash lives in a committed record and so **survives the `runs/` gitignore boundary**; there is **no artifact copying into the store**. Reproducing a consuming node requires the artifact to still exist locally (personal single-machine, best-effort).
 - **Mutation / staleness:** old nodes are never rewritten; they keep their original identity. Corrected ratings or a re-audited identity create a **new registry version that `supersedes` the old** — never a rewrite. Staleness is **derived, never stored**; a re-run on corrected data is a new node. Registry mechanics live in [`store.md`](store.md). Principle: **mark, don't rewrite; staleness derived, not stored.**
-- Before fitting, `run` checks the referenced Dataset Version's ratings, split, holdout, and roster pins. `run --all-data` checks every component, including corpus and features. On missing or changed bytes, the run stops before writing a receipt or spending an attempt. `doctor --verify-data` offers the same check for manual execution. This is a point-in-time check, not an immutable data snapshot; keep inputs unchanged while a run is live. Store validation and Viewer refresh never re-hash data components.
+- Before fitting, `run` checks the referenced Dataset Version's ratings, split, holdout, and roster pins. `run --all-data` checks every component, including corpus and features. On missing or changed bytes, the run stops before starting the fit or writing its result receipt. `doctor --verify-data` offers the same check for manual execution. This is a point-in-time check, not an immutable data snapshot; keep inputs unchanged while a run is live. Store validation and Viewer refresh never re-hash data components.
 - Use `run --all-data` for decision-critical runs if corpus or features may have been regenerated or overwritten. A matching Dataset Version ID alone does not verify those local bytes.
 
 ## 12. Holdout / support norms (entrypoint-side `require()`)

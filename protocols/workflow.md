@@ -13,7 +13,7 @@ Use [GLOSSARY.md](../GLOSSARY.md) to resolve domain terms. Keep field names and 
 
 | Doc | Pull from it |
 |---|---|
-| `workflow.md` (this doc) | The loop; **Roles**; **Branch Decision Point** placement + checklist; **Run Allowance**; **Gate** mechanical binding; failure/retry + debug cap; commit-at-BDP; stop triggers; optional **Conclusion** ledger |
+| `workflow.md` (this doc) | The loop; **Roles**; **Branch Decision Point** placement + checklist; **Run Allowance**; **Gate** mechanical binding; technical recovery; commit-at-BDP; stop triggers; optional **Conclusion** ledger |
 | [store.md](store.md) | Store layout; record kinds + schemas + id sequences; canonical `config_hash`/`fingerprint` formulas; git anchor mechanics; write-time validator checklist |
 | [contract.md](contract.md) | **Execution Contract** invocation + config fields; metrics rules; hypothesis/derivation and analysis/verdict writing norms; evidence floor |
 | [viewer.md](viewer.md) | Read-only **Viewer**: launch/scan, derived renderings, conspicuous markers, **Finding** display |
@@ -81,28 +81,31 @@ Schemas and layout: [store.md](store.md). Config fields and writing norms:
 [contract.md](contract.md).
 
 **Lifecycle — six statuses.** A node is created at proposal time, so a Branch Decision Point
-can point at it before any compute is spent.
+can authorize it before compute begins.
 
 | Status | Meaning |
 |---|---|
-| `planned` | Proposed, not yet executed. Config/hypothesis/title still editable in place. |
-| `running` | Executing. Identity + config + parents are frozen. |
-| `done` | Executed successfully (exit 0 + valid `metrics.json`). |
-| `failed` | Executed unsuccessfully (anything else). |
-| `abandoned` | Terminal: proposed, never executed. |
-| `pruned` | Terminal: executed, branch judged dead. |
+| `planned` | Proposed, not yet authorized for execution. Config/hypothesis/title may be edited in place. |
+| `running` | An authorized scientific result is in progress. Its identity, config and parents are frozen; this node reserves one allowance slot. |
+| `done` | A valid `metrics.json` records the scientific outcome, including a negative result or failed Gate. |
+| `failed` | A legacy terminal record for an unsuccessful execution. Technical errors leave the authorized target recoverable in `running`. |
+| `abandoned` | Work stopped without a valid scientific result, whether or not technical execution had started. |
+| `pruned` | Terminal: an executed branch judged dead. |
 
 - While `planned`, edit config/hypothesis/title **in place**; revise a proposal instead of
   chaining proposals.
 - On entering `running`, **freeze identity + config + parents**. Any later config change = **a
-  new node with the old one as parent**. The config becomes the **Frozen Config**.
-- The contract produces only `running → done | failed`. **You write all other transitions.**
+  new node with the old one as parent**. The config becomes the **Frozen Config**. `code_ref`
+  records the code snapshot used for the valid result.
+- A failed preflight, process error, invalid metrics file, or store-format Finding leaves the
+  target recoverable: repair the cause and continue the same node. The runner records no
+  terminal failure receipt for a technical error.
 - **Prune and abandon are statuses, never deletions.** No node is ever removed; pruned history
-  stays inspectable.
+  stays inspectable. Abandon only when work is stopped without a valid result; it releases the
+  reserved allowance slot and cannot serve as an executed parent.
 - `title`, `status`, and `analysis` stay mutable after execution; git is the audit trail.
-- **Same-config re-runs and seed-only variants are always new nodes** (`parents: [original]`),
-  never overwrites. Retrying a failed run is a `debug` child, not a second attempt at the same
-  node.
+- A new scientific run, replication, or changed research question is a new node. For a technical
+  problem, keep the approved target and its output directory, fix the cause, and run it again. Do not create a child node or a new Decision for technical recovery.
 - **Parents must have executed** (`done`/`failed`/`pruned`) **by the time the child runs**:
   the parent-executed check fires when the child is `running` or executed. At proposal time a
   `planned` child of a `planned` parent is a legal **pending edge** (created-at-proposal); the
@@ -111,11 +114,12 @@ can point at it before any compute is spent.
   not configuration inheritance** — write the full self-contained config. A prose `derivation`
   is **mandatory when `parents` is non-empty**.
 
-**Derived node kind — computed, never stored.** Fixed priority chain (first match wins):
+**Derived node kind — computed, never stored.** `debug` is retained for historical failed-node
+lineage; technical retries now stay on their original node. Fixed priority chain (first match wins):
 
 1. `draft` — no parents.
 2. `merge` — multiple parents, **always**.
-3. `debug` — parent failed.
+3. `debug` — a historical parent has status `failed`.
 4. `replication` — single parent whose **execution-relevant config subtree** differs from the
    parent's **only in `seed`** (or not at all). The subtree is `entrypoint`, `seed`, `data`,
    `hyperparams`, `primary_metric`, `env` — **excluding `hypothesis` and `parents`**.
@@ -154,8 +158,8 @@ This is how an interrupted session resumes.
 If no Decision exists yet, there is nothing to resume — proceed to **Propose**.
 
 When using the optional receipt runner, start with `python scripts/run_workflow.py resume --json`.
-It reports the latest Decision's used and reserved Run Allowance, node/receipt status, failed
-Gates, and reviewable record fields. Then complete Orient normally (including the Comparable
+It reports the latest Decision's completed, reserved and available result slots, node state,
+failed Gates, and reviewable record fields. Then complete Orient normally (including the Comparable
 Set and project facts). It never executes anything. See [contract.md](contract.md#optional-local-runner).
 
 ### 2. Propose (proposer)
@@ -207,7 +211,8 @@ Set and project facts). It never executes anything. See [contract.md](contract.m
 ### 3. Branch Decision Point (human + driving agent; never outsourceable)
 
 A BDP approves a **direction** — pointing at concrete planned nodes — and grants a **Run
-Allowance** of N runs. It happens **in the conversation, never in the Viewer** (the Viewer is a
+Allowance** of N scientific-result slots. Each target can produce at most one result for that
+Decision. It happens **in the conversation, never in the Viewer** (the Viewer is a
 read-only evidence lens; see [viewer.md](viewer.md)).
 
 **Present this checklist:**
@@ -221,7 +226,7 @@ read-only evidence lens; see [viewer.md](viewer.md)).
 - **Fingerprint collisions**.
 - **Advisory Findings** surfaced since the last BDP.
 - **Consult perspectives**, if a gated `multi-model-consult` ran before or at this BDP (explicit
-  human request or an observable stuck criterion — see Failure kinds & the debug cap): the
+  human request or an observable stuck criterion — see Technical recovery and research failure): the
   driving agent's integrated perspectives, agreements/disagreements, and recommended actions.
   **Advisory only** — the human still picks action + targets and grants allowance.
 
@@ -242,7 +247,7 @@ an executor never grants itself more budget. Then:
 
 1. The **recorder writes the Decision** `decisions/dNNN-slug.yaml` (own monotonic sequence, one
    per BDP) with fields: `action` (`extend`/`prune`/`merge`/`stop`), `targets` (node ids),
-   `allowance` (granted runs, positive integer), `evidence`, `override` (statement when
+   `allowance` (granted scientific-result slots, positive integer), `evidence`, `override` (statement when
    deciding against the data), `created_at`. **No self-referential sha.**
    - **`evidence` entries** are either a **Comparison id** (with claim refs; must resolve), or
      a mapping **`{kind: human-instruction, text: <the instruction>}`** when the Decision
@@ -256,20 +261,22 @@ an executor never grants itself more budget. Then:
    Comparisons + analysis) with the shared execution code and tests for the batch.
    **The commit message references `dNNN`**, so `git log --grep dNNN` anchors Decision→commit.
 
-When authorized, commit **once per Branch Decision Point, not per node**. If the Decision is already committed before
-implementation is ready, make one authorized, focused code checkpoint referencing that Decision
-before the batch starts. No per-node tags. The human's choice lives **only in the Decision**;
+When authorized, commit **once per Branch Decision Point, not per node**. If the Decision is already
+committed before implementation is ready, make one authorized, focused code checkpoint referencing
+that Decision before the batch starts. No per-node tags. The human's choice lives **only in the Decision**;
 the Comparison stays the evidence record.
 
 ### 4. Execute (executor)
 
 Per approved node + pre-registered continuations **within allowance**:
 
-The optional `python scripts/run_workflow.py run <node-id>` wraps execution steps 2–4 below.
-The agent must record the human's Decision, list the node in its `targets`, and write the
-node as `running` first. The helper executes exactly that node, not its continuations, and
-leaves a local receipt instead of editing the store. The underlying manual contract remains
-supported, including cases not covered by the helper's stricter checks.
+The optional `python scripts/run_workflow.py run <node-id>` executes one authorized target.
+The agent records the Decision, lists the node in its `targets`, and writes it as `running`.
+A technical error leaves that target `running`; fix the cause and run the same node again. The
+node keeps one result slot and one canonical output directory; its current logs are written to
+`runs/<id>/run.log` and `runs/<id>/run.err.log`. A valid scientific result produces the sealed
+receipt. The helper never edits YAML. The underlying manual contract remains supported, including
+cases not covered by the helper's stricter checks.
 
 For a parallel batch, the recorder marks the independently authorized nodes `running` before
 dispatch and remains the sole YAML writer. Give each executor its exact node ID, immutable
@@ -278,9 +285,10 @@ configs or caches while workers are live. Stage dependent children only after th
 receipt is linked and its applicable Gates permit continuation. Parallel execution changes
 neither the Run Allowance nor the Decision boundary.
 
-For entrypoints that support the [standard zero-fit preflight](contract.md#standard-zero-fit-preflight),
-use `doctor --preflight <config.yaml>` during preparation and set `preflight: true` in the Frozen
-Config to require the same check before fitting. A setup failure is not an executed node.
+Before setting a target to `running`, validate its records, verify the declared data pins, and
+run `doctor --preflight <config.yaml>` when the entrypoint supports it. This catches editable
+config and setup errors before the target reserves a slot. Set `preflight: true` in the Frozen
+Config to repeat the zero-fit check before fitting. A setup failure produces no result.
 
 **Verify declared Data Identity before fitting.** The runner checks registered ratings, splits,
 holdouts, and rosters automatically. For manual execution, run `doctor --verify-data <config.yaml>`
@@ -288,22 +296,23 @@ when the Frozen Config declares `data.dataset`. Add `--all-data` to verify large
 On drift, restore the original input or register a new Dataset Version; keep old pins intact.
 
 1. **Freeze the config** as the node enters `running` (identity + config + parents freeze).
-2. **Capture `code_ref`** = HEAD sha at execution start + scoped patch if needed. Use the
-   [Code Snapshot scope](store.md#code-snapshot-anchor-head-sha--patch) for dirty detection and
-   capture. Include uncommitted execution files, even untracked ones; exclude the ledger and
-   old patches. The runner handles this in a temporary index. A nonempty scoped diff requires
-   `patch.diff`; node status changes and other ledger writes alone do not make a run dirty.
-3. **Run the contract subprocess** per [contract.md](contract.md):
+2. **Run or resume the contract subprocess** per [contract.md](contract.md):
 
    ```
-   python <entrypoint> --config experiments/<id>/config.yaml --out runs/<id>
+   python scripts/run_workflow.py run <id>
    ```
 
-   cwd = repo root; one isolated subprocess; capture stdout → `runs/<id>/run.log`, stderr →
-   `runs/<id>/run.err.log`. The **entrypoint evaluates the Gate** and emits `gate.<name>` = 0/1
-   diagnostics. The out dir is 1:1 with the node id and never reused.
-4. Set status: **exit 0 + valid `metrics.json` = `done`; anything else = `failed`**. **Gate
-   failure does not change `done`.**
+   The canonical output directory is `runs/<id>`. Logs and `metrics.json` use this directory;
+   new runs replace those files while other outputs remain available for checkpoint recovery.
+   The agent may correct execution code and run this same node again. A new scientific question
+   or a change to the frozen data/config requires a new proposal and a BDP.
+3. The **entrypoint evaluates the Gate** and atomically writes a valid `metrics.json` after the
+   registered measurements and Gate values are complete. That file marks the scientific result;
+   report rendering, export, replay, and other downstream delivery work cannot turn it into a
+   failed node. The runner captures the Code Snapshot used for the result and seals it.
+4. A valid result is `done` even when its metrics are negative or a Gate is 0. If no valid
+   `metrics.json` was produced, keep the node `running`, diagnose and repair the cause, then
+   run that same node again. If work is stopped without a result, record `abandoned`.
 
 **Finish zero-training diagnostics before spending training budget.** Follow the
 [numerical hygiene checks](methodology/PROTOCOL.md#numerical-hygiene). A reduced-budget
@@ -378,8 +387,8 @@ on Viewer launch and on demand.
 
 | Condition | Route |
 |---|---|
-| Allowance remains **and** next is a pre-registered continuation (gate-passed seed expansion / ≤3 debug) | back to **4** (auto-execute) |
-| Gate blocks / allowance exhausted / debug cap / anomaly / hypothesis failure / unresolved design or evidence issue (below) | back to **2–3** (next BDP) |
+| An authorized target is running or a pre-registered continuation has an available result slot | back to **4** (execute or repair the same target) |
+| A Gate blocks a continuation / no result slot is available for new work / hypothesis result needs a direction choice / unresolved design or evidence issue | back to **2–3** (next BDP) |
 | Stop / all branches pruned | **end** |
 
 **Return to the human at a BDP** for any of these unresolved design or evidence issues:
@@ -393,17 +402,27 @@ on Viewer launch and on demand.
 
 ## Run Allowance
 
-- The budget unit is the **executed node count** — runs, not GPU-hours or wall-clock. Every
-  executed node (`done`/`failed`, **including debug and replication**) consumes **1** allowance.
-- Allowance is attached **per Decision**; there is **no global budget**.
-- **Remaining allowance is derived, never stored**: granted `allowance` − executed nodes
-  referencing that Decision (the node's `decision` ref).
-- **Per-Decision accounting, not a round-level pool.** "Remaining allowance" always refers to
-  the **current authorization** (the latest Decision). A superseded Decision's unused
-  remainder **stays history** — it is not re-authorizable and never carries over; spending it
-  again takes a **new BDP and a new Decision** granting fresh allowance. A round-level picture
-  (total runs spent this session) is presentation only, never a second budget authority.
-- **Allowance accounting (executed ≤ granted) is a blocking write-time check.**
+A Decision's `allowance` is the number of scientific results it authorizes. A target reserves
+one slot when it enters `running`; valid metrics complete that result as `done` (or it may later
+be marked `pruned`). A negative metric or failed Gate is still a result.
+
+A technical error leaves the same target `running` while the cause is fixed. Once valid metrics
+are sealed, that result completes its reserved slot. Abandoning the target before a valid result
+releases the reservation. A change to the scientific question, frozen data, estimand, or Gate
+is research work and returns to a BDP.
+
+Derive the current Decision's slot state from its target nodes:
+
+- **Completed:** receipt-backed `done` or executed `pruned` nodes.
+- **Reserved:** `running` nodes, including targets that still need technical work or receipt
+  recording.
+- **Available:** `allowance` − completed − reserved.
+- Legacy `failed` nodes and `abandoned` nodes have no valid result and consume no slot.
+
+Allowance is attached **per Decision**; there is no global budget. A superseded Decision's
+unused slots stay in its history and do not transfer to a later Decision. A new Decision is
+needed to authorize a new scientific target or a change of direction. The validator blocks when
+completed + reserved slots exceed `allowance`.
 
 ## Gate mechanical binding
 
@@ -428,26 +447,29 @@ on Viewer launch and on demand.
 - This binding is a **protocol norm in this doc, not a machine check** (which gate governs which
   continuation is config prose).
 
-## Failure kinds & the debug cap
+## Technical recovery and research failure
 
-Two failure kinds, handled differently:
+**Technical problems stay inside the approved node.** A preflight error, process crash, invalid
+metrics file, or record-format Finding is not a scientific result. Keep the node `running`; fix
+the cause and continue the same target. The node's ignored `runs/<id>/` directory holds its
+current logs and outputs; running it again replaces the logs and metrics file. The Code Snapshot
+and scientific receipt are created from the execution that yields valid metrics. Do not create
+a `debug` child or request another Decision for a technical problem. Repair and validation are
+the agent's work; involve the human only if the fix changes the research question or needs a
+human-only resource or choice.
 
-- **Implementation failure** (crash / contract breach) → a **`debug` child** (a new node). An
-  implementation-fix debug child **auto-executes within allowance, no new BDP** (hypothesis
-  unchanged, direction already approved). Its **derivation names the failure fixed** and its
-  **hypothesis is inherited**. A "debug" that **changes the hypothesis/direction is a new
-  proposal → BDP**, not an auto-continuation.
-- **Hypothesis failure** (the run executed but the gate failed / the result is negative) → a
-  **`prune`/`extend` Decision at a BDP**. Hypothesis failure is **never auto-handled**.
+Write-time Findings follow **write → validate → repair → revalidate**. A malformed node,
+Decision, Comparison, or Dataset Version is repaired in place before the workflow continues.
+After a successful run, repairing its record does not rerun it or change its allowance slot.
 
-**Debug cap:** **≤3 consecutive debug nodes per failure lineage**, then a **forced BDP**.
-Writing a **4th consecutive debug node in a failure lineage with no intervening Decision is a
-blocking Finding** — return to a BDP. A **new Decision** after the forced BDP re-authorizes and
-**restarts the count**. The cap is blocking so you cannot grind past an unbounded debug chain.
+**Research failure is an observed result.** A valid `metrics.json` with a negative result or a
+failed Gate is `done`; analyze it and return to a BDP when the next direction requires a human
+choice. Historical `debug` nodes remain readable; technical problems in an authorized target
+are handled on that node.
 
 **Gated escalation — `multi-model-consult` (optional Packaging).** When a stuck criterion is
-observable — the **debug cap** forces a BDP, **≥2 consecutive hypothesis failures** leave no
-viable continuation, or **allowance is exhausted with no viable continuation** — or the human
+observable — **≥2 consecutive hypothesis failures** leave no viable continuation, or **no
+available result slot remains and no authorized target is reserved** — or the human
 explicitly asks, you MAY invoke the plugin-level `multi-model-consult` skill for parallel
 advisory perspectives before or at the BDP. It **never auto-runs** and is **never routine per
 node**; its delegates are **read-only**. The perspectives are advisory input to the **Branch
@@ -460,7 +482,8 @@ The skill is optional sugar; the loop runs identically without it. Inventory + t
 Stop on any of:
 
 - The **human stops at a BDP**.
-- **Allowance is exhausted with no viable continuation**.
+- No result slot is available for new work, no authorized target remains in progress,
+  and no viable pre-registered continuation exists.
 - **All live branches are pruned**.
 
 **Branch death = a `prune` Decision at a BDP** (status + evidence bar), **never automatic**.

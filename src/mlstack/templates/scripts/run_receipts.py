@@ -78,12 +78,14 @@ def terminal_receipt(blob, node_id, decision):
         payload = json.loads(blob, object_pairs_hook=_unique_pairs)
     except (UnicodeError, ValueError, RecursionError) as exc:
         raise ReceiptError(f"invalid receipt JSON: {exc}") from exc
-    if (not isinstance(payload, dict) or payload.get("version") not in (1, 2)
+    if (not isinstance(payload, dict) or payload.get("version") not in (1, 2, 3, 4)
             or payload.get("state") != "finished" or payload.get("node") != node_id
             or not isinstance(decision, str) or not decision or payload.get("decision") != decision):
         raise ReceiptError("expected a finished receipt for this node and Decision")
+    if payload["version"] == 4 and "attempt" in payload:
+        raise ReceiptError("version 4 receipts do not carry per-execution identifiers")
     required = {"exit_code", "failure", "config_sha256", "fingerprint", "patch_sha256", "metrics_sha256"}
-    if not required.issubset(payload) or payload["version"] == 2 and "artifact_sha256" not in payload:
+    if not required.issubset(payload) or payload["version"] in (2, 3, 4) and "artifact_sha256" not in payload:
         raise ReceiptError("terminal receipt is missing execution fields")
     for field in ("config_sha256", "fingerprint", "patch_sha256", "metrics_sha256"):
         value = payload.get(field)
@@ -103,15 +105,24 @@ def terminal_receipt(blob, node_id, decision):
     if not isinstance(values, dict) or (exit_code is not None and type(exit_code) is not int):
         raise ReceiptError("invalid receipt metrics or exit code")
     if failure is None:
-        if type(exit_code) is not int or exit_code != 0 or payload.get("metrics_sha256") is None:
-            raise ReceiptError("successful receipt requires exit 0 and a metrics checksum")
+        if type(exit_code) is not int or payload.get("metrics_sha256") is None:
+            raise ReceiptError("successful receipt requires an exit code and metrics checksum")
+        post_metrics_failure = payload.get("post_metrics_failure")
+        if payload["version"] < 3 and exit_code != 0:
+            raise ReceiptError("legacy successful receipt requires exit 0")
+        if payload["version"] in (3, 4):
+            if exit_code == 0 and post_metrics_failure is not None:
+                raise ReceiptError("successful exit cannot carry a post-metrics failure")
+            if exit_code != 0 and (not isinstance(post_metrics_failure, str) or not post_metrics_failure):
+                raise ReceiptError("nonzero exit after metrics requires post_metrics_failure")
         for key, value in values.items():
             if (not key or any(not part for part in key.split(".")) or type(value) not in (int, float)
                     or isinstance(value, float) and not math.isfinite(value)
                     or key.startswith("gate.") and value not in (0, 1)):
                 raise ReceiptError(f"invalid receipt metric: {key!r}")
-    elif not isinstance(failure, str) or not failure or values or payload.get("metrics_sha256") is not None:
-        raise ReceiptError("failed receipt cannot claim successful metrics")
+    elif (payload["version"] >= 3 or not isinstance(failure, str) or not failure
+          or values or payload.get("metrics_sha256") is not None):
+        raise ReceiptError("failed terminal receipts are legacy-only and cannot claim successful metrics")
     artifacts = payload.setdefault("artifact_sha256", {})
     if not isinstance(artifacts, dict):
         raise ReceiptError("invalid receipt artifact map")

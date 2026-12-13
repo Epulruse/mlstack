@@ -640,9 +640,9 @@ def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, file
             if not isinstance(decision_ref, str) or decision_ref not in decisions:
                 add(rid, "dangling-ref", BLOCKING,
                     f"decision ref {decision_ref!r} does not resolve")
-        elif rec.status in _EXECUTED:
+        elif rec.status in _EXECUTED or rec.status == "running":
             add(rid, "dangling-ref", BLOCKING,
-                "executed node must carry a resolving decision ref")
+                "running or executed node must carry a resolving decision ref")
 
         # -- dataset ref resolves --
         data = cfg.get("data")
@@ -688,17 +688,6 @@ def _check_nodes(root, nodes, nodes_by_id, kinds, decisions, registry, git, file
                 add(rid, "identity-undeclared", ADVISORY,
                     "no data.dataset ref; Data Identity undeclared, node unranked")
 
-    # -- debug cap: 4th consecutive debug node without intervening Decision --
-    memo: dict[str, int] = {}
-    for rec in nodes.values():
-        if kinds.get(rec.id) == "debug":
-            depth = _debug_depth(rec, kinds, nodes_by_id, decisions, memo)
-            if depth >= 4:
-                add(rec.id, "debug-cap", BLOCKING,
-                    f"consecutive debug node #{depth} in failure lineage with no intervening "
-                    "Decision (cap is 3); return to a Branch Decision Point")
-
-
 def _derive_kind(rec: _NodeRec, nodes_by_id: dict) -> str:
     """Fixed priority: draft -> merge -> debug -> replication -> improve."""
     if not rec.config_ok:
@@ -717,37 +706,6 @@ def _derive_kind(rec: _NodeRec, nodes_by_id: dict) -> str:
     if parent.config_ok and _is_replication(rec.config, parent.config):
         return "replication"
     return "improve"
-
-
-def _intervening_decision(parent: _NodeRec, child: _NodeRec, decisions: dict) -> bool:
-    """A new Decision re-authorizes the lineage and restarts the debug count."""
-    p_ref = parent.node.get("decision")
-    c_ref = child.node.get("decision")
-    if (isinstance(p_ref, str) and isinstance(c_ref, str) and p_ref != c_ref
-            and p_ref in decisions and c_ref in decisions):
-        return True
-    p_ts = _parse_ts(parent.node.get("created_at"))
-    c_ts = _parse_ts(child.node.get("created_at"))
-    if p_ts is not None and c_ts is not None:
-        for decision in decisions.values():
-            d_ts = _parse_ts(decision.get("created_at"))
-            if d_ts is not None and p_ts < d_ts < c_ts:
-                return True
-    return False
-
-
-def _debug_depth(rec, kinds, nodes_by_id, decisions, memo) -> int:
-    if rec.id in memo:
-        return memo[rec.id]
-    memo[rec.id] = 1  # cycle guard; sequence rule makes cycles impossible
-    parents = rec.config.get("parents") if rec.config_ok else None
-    parent = None
-    if isinstance(parents, list) and len(parents) == 1 and isinstance(parents[0], str):
-        parent = nodes_by_id.get(parents[0])
-    if parent is not None and kinds.get(parent.id) == "debug":
-        if not _intervening_decision(parent, rec, decisions):
-            memo[rec.id] = 1 + _debug_depth(parent, kinds, nodes_by_id, decisions, memo)
-    return memo[rec.id]
 
 
 def _check_execution(rec: _NodeRec, git: _Git, files: FileSnapshot, add):
@@ -929,12 +887,12 @@ def init_replicate_key(nid: str, kinds: dict, config_for) -> tuple[str, int] | N
 # Decision checks
 # --------------------------------------------------------------------------
 def _check_decisions(nodes, nodes_by_id, comparisons, decisions, blocked, add):
-    executed_refs: dict[str, int] = {}
+    occupied_slots: dict[str, int] = {}
     for rec in nodes.values():
-        if rec.node_ok and rec.status in _EXECUTED:
+        if rec.node_ok and rec.status in {"running", "done", "pruned"}:
             ref = rec.node.get("decision")
             if isinstance(ref, str):
-                executed_refs[ref] = executed_refs.get(ref, 0) + 1
+                occupied_slots[ref] = occupied_slots.get(ref, 0) + 1
 
     for did, data in decisions.items():
         action = data.get("action")
@@ -974,10 +932,10 @@ def _check_decisions(nodes, nodes_by_id, comparisons, decisions, blocked, add):
                 add(did, "graded-evidence", BLOCKING,
                     f"action {action!r} needs confirmed evidence or an explicit override statement")
         if _is_int(allowance) and allowance >= 1:
-            used = executed_refs.get(did, 0)
-            if used > allowance:
+            occupied = occupied_slots.get(did, 0)
+            if occupied > allowance:
                 add(did, "allowance-accounting", BLOCKING,
-                    f"{used} executed nodes reference this Decision; allowance is {allowance}")
+                    f"{occupied} completed or running targets occupy slots under this Decision; allowance is {allowance}")
 
 
 # --------------------------------------------------------------------------

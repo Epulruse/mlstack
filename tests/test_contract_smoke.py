@@ -133,9 +133,10 @@ class ContractSmoke(unittest.TestCase):
              "--out", "runs/n001-synth-baseline"],
             cwd=tmp, capture_output=True, text=True,
         )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out_dir.mkdir(parents=True, exist_ok=True)
         (out_dir / "run.log").write_text(r.stdout, encoding="utf-8")
         (out_dir / "run.err.log").write_text(r.stderr, encoding="utf-8")
-        self.assertEqual(r.returncode, 0, r.stderr)
 
         metrics_path = out_dir / "metrics.json"
         self.assertTrue(metrics_path.is_file())
